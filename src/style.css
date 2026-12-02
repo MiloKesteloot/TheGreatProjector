@@ -1,0 +1,105 @@
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #1b1b1e;
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  user-select: none;
+}
+
+#view3d {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  opacity: 0;
+}
+
+#view2d {
+  position: fixed;
+  display: block;
+  background: #fff;
+  border-radius: 2px;
+  will-change: left, top, width, height;
+}
+
+#frame {
+  position: fixed;
+  pointer-events: none;
+  border: 1px solid rgba(0, 0, 0, 0.16);
+  opacity: 0;
+  transition: opacity 0.3s, border-color 0.1s;
+}
+body[data-mode='3d'] #frame {
+  opacity: 1;
+}
+#frame.flash {
+  border: 2px solid #e2323c;
+  box-shadow: inset 0 0 40px rgba(226, 50, 60, 0.35);
+}
+
+#crosshair {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  width: 4px;
+  height: 4px;
+  margin: -2px 0 0 -2px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+  opacity: 0;
+}
+body[data-mode='3d'] #crosshair {
+  opacity: 1;
+}
+body[data-mode='3d'].unlocked::after {
+  content: 'click to look around';
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, 18px);
+  font-size: 13px;
+  color: rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}
+
+#title,
+#hint {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.4s;
+  white-space: nowrap;
+  border-radius: 6px;
+  padding: 6px 14px;
+}
+#title {
+  top: 6%;
+  font-size: 20px;
+  letter-spacing: 0.15em;
+  color: #fff;
+  background: rgba(20, 20, 22, 0.75);
+}
+#hint {
+  bottom: 6%;
+  font-size: 15px;
+  color: #fff;
+  background: rgba(20, 20, 22, 0.75);
+}
+#title.show,
+#hint.show {
+  opacity: 1;
+}
+
+#fade {
+  position: fixed;
+  inset: 0;
+  background: #fff;
+  opacity: 0;
+  pointer-events: none;
+}
