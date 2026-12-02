@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Great Projector — Level editor</title>
+  </head>
+  <body>
+    <div id="app">
+      <aside id="left">
+        <header>
+          <div class="brand">Level editor</div>
+          <div class="row">
+            <button id="btn-save" class="primary">Save</button>
+            <button id="btn-undo" title="Undo (Ctrl+Z)">Undo</button>
+            <button id="btn-redo" title="Redo (Ctrl+Y)">Redo</button>
+            <span id="status" class="status"></span>
+          </div>
+          <div class="row small">
+            <button id="btn-download" title="Download levels.json">Download JSON</button>
+            <button id="btn-import" title="Load a levels.json file">Load JSON…</button>
+          </div>
+        </header>
+        <div id="left-body"></div>
+      </aside>
+
+      <main id="viewport">
+        <canvas id="vp-canvas"></canvas>
+        <div id="vp-frame"></div>
+        <div id="vp-toolbar">
+          <div class="group">
+            <button id="btn-eye" title="See exactly what the device sees (V)">Eye view</button>
+            <button id="btn-orbit" title="Orbit around the room (V)">Overview</button>
+          </div>
+          <div class="group">
+            <button id="btn-move" title="Move the selected object (G)">Move</button>
+            <button id="btn-size" title="Resize the selected object (R)">Resize</button>
+            <label class="check"><input type="checkbox" id="chk-snap" checked /> Snap</label>
+          </div>
+          <div class="group">
+            <button id="btn-play-view" class="primary" title="Play this level starting from the current view">▶ Play from this view</button>
+            <button id="btn-play-entry" title="Play this level from the room's entry view">▶ from entry</button>
+          </div>
+        </div>
+        <div id="vp-help">Right-drag to look · WASD to walk (mouse over the view) · click to select · G move · R resize · V switch view</div>
+        <div id="vp-pose"></div>
+      </main>
+
+      <aside id="right">
+        <section id="device-panel">
+          <h3 id="dev-title">Device layer</h3>
+          <div id="dev-tools" class="row"></div>
+          <canvas id="dev-canvas"></canvas>
+          <div id="dev-status" class="dev-status"></div>
+          <p class="help">The live 2D projection from the current view. Dashed outlines are shapes drawn on the device itself; the orange marker is the start.</p>
+        </section>
+        <div id="props"></div>
+      </aside>
+    </div>
+    <script type="module" src="/src/editor/main.ts"></script>
+  </body>
+</html>

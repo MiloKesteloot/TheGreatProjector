@@ -56,8 +56,10 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('keyup', (e) => keys.delete(e.code));
 window.addEventListener('blur', () => keys.clear());
 
-canvas3d.addEventListener('click', () => {
-  if (mode === '3d' && document.pointerLockElement !== canvas3d) canvas3d.requestPointerLock();
+// The mouse stays locked across 2D/3D switches (only Esc releases it). A click anywhere re-locks it
+// once the 3D side has been revealed. Mouse movement is ignored while in 2D.
+window.addEventListener('click', () => {
+  if (unfocusUnlocked && document.pointerLockElement !== canvas3d) canvas3d.requestPointerLock();
 });
 document.addEventListener('mousemove', (e) => {
   if (document.pointerLockElement !== canvas3d || mode !== '3d') return;
@@ -164,7 +166,6 @@ function enterLevel(i: number) {
 }
 
 function beginUnfocus() {
-  if (document.pointerLockElement) document.exitPointerLock();
   previewPoseKey = '';
   showHint('');
   setMode('to3d');
@@ -184,7 +185,6 @@ function tryFocus() {
   start = { x: chk.x, y: chk.y };
   char.setSolid(proj.solid);
   char.reset(start.x, start.y);
-  if (document.pointerLockElement) document.exitPointerLock();
   showHint('');
   setMode('to2d');
   canvas2d.style.display = 'block';
@@ -362,19 +362,46 @@ function draw2d(ch: CharDraw | null, flash = false) {
   drawScene(ctx2d, proj, ch ? { ...ch, flash: flash || ch.flash } : null, { time });
 }
 
+/** Debug: jump straight to a level (keys 9 / 0). Keeps the view within a room. */
+function jumpToLevel(room: number, lvl: number) {
+  if (room !== roomIdx) loadRoom(room);
+  unfocusUnlocked = true;
+  canvas3d.style.opacity = '0';
+  canvas2d.style.display = 'block';
+  canvas2d.style.opacity = '1';
+  fadeEl.style.opacity = '0';
+  titleEl.classList.remove('show');
+  enterLevel(lvl);
+}
+function stepLevel(dir: 1 | -1) {
+  let r = roomIdx;
+  let l = levelIdx + dir;
+  if (l >= ROOMS[r].levels.length) { r = (r + 1) % ROOMS.length; l = 0; }
+  if (l < 0) { r = (r - 1 + ROOMS.length) % ROOMS.length; l = ROOMS[r].levels.length - 1; }
+  jumpToLevel(r, l);
+}
+window.addEventListener('keydown', (e) => {
+  if (e.repeat) return;
+  if (e.code === 'Digit9') stepLevel(1);
+  if (e.code === 'Digit0') stepLevel(-1);
+});
+
 // ---------- Boot ----------
+// ?room=N&level=M picks the level, ?pose=x,z,yawDeg,pitchDeg the view, ?3d starts unfocused,
+// ?draft plays the level editor's unsaved draft.
 const params = new URLSearchParams(location.search);
 const startRoom = Math.max(0, Math.min(ROOMS.length - 1, Number(params.get('room') ?? 1) - 1));
 loadRoom(startRoom);
 const startLevel = Math.max(0, Math.min(ROOMS[startRoom].levels.length - 1, Number(params.get('level') ?? 1) - 1));
-if (startRoom > 0 || startLevel > 0) unfocusUnlocked = true;
+if (startRoom > 0 || startLevel > 0 || params.has('draft')) unfocusUnlocked = true;
+const poseParam = params.get('pose')?.split(',').map(Number);
+if (poseParam && poseParam.length === 4 && poseParam.every(Number.isFinite)) {
+  pose = { x: poseParam[0], z: poseParam[1], yaw: (poseParam[2] * Math.PI) / 180, pitch: (poseParam[3] * Math.PI) / 180 };
+}
 onResize();
 canvas3d.style.opacity = '0';
 enterLevel(startLevel);
-if (params.has('3d')) {
-  // Debug: start already unfocused, optionally at a given pose (?pose=x,z,yawDeg,pitchDeg).
-  const p = params.get('pose')?.split(',').map(Number);
-  if (p && p.length === 4) pose = { x: p[0], z: p[1], yaw: (p[2] * Math.PI) / 180, pitch: (p[3] * Math.PI) / 180 };
+if (params.has('3d') && mode === '2d') {
   setMode('3d');
   canvas2d.style.display = 'none';
   canvas3d.style.opacity = '1';

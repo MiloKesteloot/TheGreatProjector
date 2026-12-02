@@ -16,6 +16,8 @@ export interface Surface {
   /** Purely cosmetic shade for white surfaces in 3D. */
   shade?: number;
   outline?: boolean;
+  /** Index of the room object this surface came from (-1 for the room shell). */
+  src: number;
 }
 
 export interface Collider {
@@ -64,6 +66,8 @@ export class WorldBuilder {
   colliders: Collider[] = [];
   bounds: Collider = { minX: -1, maxX: 1, minZ: -1, maxZ: 1 };
   height = 4;
+  /** Source object index stamped onto surfaces added from now on. */
+  src = -1;
   private w = 2;
   private d = 2;
 
@@ -74,7 +78,7 @@ export class WorldBuilder {
     this.height = h;
     this.bounds = { minX: -w / 2, maxX: w / 2, minZ: -d / 2, maxZ: d / 2 };
     const add = (c: Vector3, axis: Axis, hu: number, hv: number, shade: number) =>
-      this.surfaces.push({ ...quad(c, axis, hu, hv), paint: 'white', twoSided: false, shade, outline: true });
+      this.surfaces.push({ ...quad(c, axis, hu, hv), paint: 'white', twoSided: false, shade, outline: true, src: -1 });
     add(V(0, 0, 0), 'py', d / 2, w / 2, 0.86); // floor
     add(V(0, h, 0), 'ny', w / 2, d / 2, 0.97); // ceiling
     add(V(0, h / 2, -d / 2), 'pz', w / 2, h / 2, 0.95); // north wall (faces +z)
@@ -85,7 +89,7 @@ export class WorldBuilder {
   }
 
   /** Axis-aligned solid box (all six faces), given min corner and size. */
-  box(x: number, y: number, z: number, sx: number, sy: number, sz: number, paint: Paint, opts: { level?: number; collide?: boolean } = {}): this {
+  box(x: number, y: number, z: number, sx: number, sy: number, sz: number, paint: Paint, opts: { level?: number; collide?: boolean; nowalk?: boolean } = {}): this {
     const c = V(x + sx / 2, y + sy / 2, z + sz / 2);
     const faces: [Axis, Vector3, number, number][] = [
       ['px', V(sx / 2, 0, 0), sz / 2, sy / 2],
@@ -102,8 +106,9 @@ export class WorldBuilder {
         paint,
         twoSided: false,
         level: opts.level,
-        shade: shades[axis],
+        shade: opts.nowalk ? (axis === 'py' ? 0.8 : 0.7) : shades[axis],
         outline: paint === 'white',
+        src: this.src,
       });
     }
     if (opts.collide !== false) this.colliders.push({ minX: x, maxX: x + sx, minZ: z, maxZ: z + sz });
@@ -130,7 +135,7 @@ export class WorldBuilder {
       east: [V(W - off, ym, am), 'nx'],
     };
     const [c, axis] = spec[wall];
-    this.surfaces.push({ ...quad(c, axis, ha, hy), paint, twoSided: false, level: opts.level });
+    this.surfaces.push({ ...quad(c, axis, ha, hy), paint, twoSided: false, level: opts.level, src: this.src });
     return this;
   }
 
@@ -138,13 +143,13 @@ export class WorldBuilder {
    * A thin hanging glass pane. `facing` 'z' means the pane lies in a constant-z plane
    * spanning x in [a0, a1]; 'x' means constant-x plane spanning z in [a0, a1].
    */
-  glass(facing: 'x' | 'z', at: number, a0: number, a1: number, y0: number, y1: number, color: GlassColor): this {
+  glass(facing: 'x' | 'z', at: number, a0: number, a1: number, y0: number, y1: number, color: GlassColor, opts: { level?: number } = {}): this {
     const am = (a0 + a1) / 2;
     const ha = Math.abs(a1 - a0) / 2;
     const ym = (y0 + y1) / 2;
     const hy = Math.abs(y1 - y0) / 2;
     const q = facing === 'z' ? quad(V(am, ym, at), 'pz', ha, hy) : quad(V(at, ym, am), 'px', ha, hy);
-    this.surfaces.push({ ...q, glass: color, twoSided: true });
+    this.surfaces.push({ ...q, glass: color, twoSided: true, level: opts.level, src: this.src });
     const t = 0.03;
     this.colliders.push(
       facing === 'z'

@@ -1,0 +1,76 @@
+{
+  "version": 1,
+  "rooms": [
+    {
+      "name": "Room 1",
+      "size": [10,10,4],
+      "entry": {"x":0,"z":0,"yaw":0,"pitch":0},
+      "objects": [
+        {"type":"paint","wall":"north","a0":-3.464,"a1":-0.962,"y0":0.445,"y1":0.676,"color":"black"},
+        {"type":"paint","wall":"north","a0":-0.289,"a1":1.155,"y0":1.023,"y1":1.254,"color":"black"},
+        {"type":"paint","wall":"north","a0":1.828,"a1":3.56,"y0":1.6,"y1":1.831,"color":"black"},
+        {"type":"paint","wall":"north","a0":2.791,"a1":3.368,"y0":1.831,"y1":2.408,"color":"purple","layer":2,"level":0},
+        {"type":"paint","wall":"west","a0":-4.8,"a1":4.8,"y0":1.55,"y1":1.65,"color":"black"},
+        {"type":"paint","wall":"east","a0":-0.8,"a1":-0.58,"y0":1.21,"y1":1.25,"color":"black"},
+        {"type":"paint","wall":"east","a0":-0.52,"a1":-0.3,"y0":1.37,"y1":1.41,"color":"black"},
+        {"type":"paint","wall":"east","a0":-0.24,"a1":-0.02,"y0":1.53,"y1":1.57,"color":"black"},
+        {"type":"paint","wall":"east","a0":0.04,"a1":0.26,"y0":1.69,"y1":1.73,"color":"black"},
+        {"type":"paint","wall":"east","a0":0.32,"a1":0.54,"y0":1.85,"y1":1.89,"color":"black"},
+        {"type":"paint","wall":"east","a0":0.6,"a1":0.82,"y0":2.01,"y1":2.05,"color":"black"}
+      ],
+      "levels": [
+        {
+          "name": "1-1",
+          "start": [50,125],
+          "hint": "← → to move · ↑ to jump · reach the purple",
+          "device": {"solid":[],"hazard":[],"goal":[]}
+        },
+        {
+          "name": "1-2",
+          "start": [35,245],
+          "device": {"solid":[[0,222,70,232],[330,222,400,232]],"hazard":[[0,0,400,14]],"goal":[[362,232,392,262]]}
+        },
+        {
+          "name": "1-3",
+          "start": [30,62],
+          "device": {"solid":[[0,40,60,50],[340,250,400,260]],"hazard":[[60,0,400,14]],"goal":[[365,260,395,290]]}
+        }
+      ]
+    },
+    {
+      "name": "Room 2",
+      "size": [8,12,4],
+      "entry": {"x":0,"z":0,"yaw":0,"pitch":0},
+      "objects": [
+        {"type":"paint","wall":"north","a0":-4,"a1":4,"y0":1.55,"y1":1.65,"color":"black"},
+        {"type":"paint","wall":"north","a0":-0.15,"a1":0.15,"y0":0,"y1":4,"color":"red","layer":2},
+        {"type":"box","x":-0.25,"y":0,"z":0.075,"sx":0.5,"sy":4,"sz":0.5,"color":"white"},
+        {"type":"box","x":2.55,"y":0,"z":1.25,"sx":0.5,"sy":0.6,"sz":0.5,"color":"white"},
+        {"type":"box","x":2.6,"y":0.6,"z":1.3,"sx":0.4,"sy":0.4,"sz":0.4,"color":"black"},
+        {"type":"box","x":2.55,"y":0,"z":2.25,"sx":0.5,"sy":1.05,"sz":0.5,"color":"white"},
+        {"type":"box","x":2.6,"y":1.05,"z":2.3,"sx":0.4,"sy":0.4,"sz":0.4,"color":"black"},
+        {"type":"box","x":2.55,"y":0,"z":3.25,"sx":0.5,"sy":1.5,"sz":0.5,"color":"white"},
+        {"type":"box","x":2.6,"y":1.5,"z":3.3,"sx":0.4,"sy":0.4,"sz":0.4,"color":"black"},
+        {"type":"nowalk","x0":-3.762,"z0":-5.987,"x1":4.112,"z1":-2.031}
+      ],
+      "levels": [
+        {"name":"2-1","start":[20,165],"device":{"solid":[],"hazard":[],"goal":[[370,152,398,182]]}},
+        {
+          "name": "2-2",
+          "start": [25,72],
+          "device": {"solid":[[0,50,50,60],[340,220,400,230]],"hazard":[[50,0,400,12]],"goal":[[362,230,392,260]]}
+        }
+      ]
+    },
+    {
+      "name": "Room 3",
+      "size": [8,10,4],
+      "entry": {"x":-1,"z":3,"yaw":0,"pitch":0},
+      "objects": [
+        {"type":"glass","facing":"z","at":-1,"a0":0.1,"a1":0.7,"y0":0.9,"y1":1.8,"color":"red"},
+        {"type":"glass","facing":"z","at":-3,"a0":-3,"a1":-0.5,"y0":0.2,"y1":1.6,"color":"blue"}
+      ],
+      "levels": [{"name":"3-1","start":[30,52],"device":{"solid":[[0,30,400,42]],"hazard":[],"goal":[]}}]
+    }
+  ]
+}

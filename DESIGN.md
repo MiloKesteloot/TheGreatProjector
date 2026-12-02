@@ -24,7 +24,9 @@ The platforms were things in the room. Changing where you stand and look changes
   | red + blue + yellow | black → solid |
   | black behind anything | stays black |
   Red paint counts as R, purple paint counts as R+B.
-- Purple goals in the world can be tagged to a single level; they only exist during that level.
+- Any world object can be tagged to a single level; it only exists during that level.
+- **No-walk zones**: slightly raised floor areas the player can't walk onto, used to keep the
+  player away from viewpoints that would trivialise a puzzle.
 
 ## 2D mode
 - Crisp vector rendering in a fixed 4:3 frame (letterboxed).

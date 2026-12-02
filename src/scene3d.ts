@@ -17,6 +17,53 @@ function surfaceGeometry(s: Surface): THREE.BufferGeometry {
   return g;
 }
 
+export interface WorldMeshes {
+  group: THREE.Group;
+  /** Objects that only exist in one level (toggle visibility with the active level). */
+  levelObjs: { level: number; obj: THREE.Object3D }[];
+}
+
+/** Three.js meshes for a world. Each mesh has userData.src = index of its source room object. */
+export function buildWorldMeshes(world: World): WorldMeshes {
+  const group = new THREE.Group();
+  const levelObjs: WorldMeshes['levelObjs'] = [];
+  const lineMat = new THREE.LineBasicMaterial({ color: 0xc4c4c4 });
+  for (const s of world.surfaces) {
+    const g = surfaceGeometry(s);
+    let mat: THREE.Material;
+    if (s.glass) {
+      mat = new THREE.MeshBasicMaterial({
+        color: GLASS_COLORS[s.glass],
+        transparent: true,
+        opacity: 0.42,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+    } else if (s.paint === 'white') {
+      const v = s.shade ?? 1;
+      mat = new THREE.MeshBasicMaterial({ color: new THREE.Color(v, v, v) });
+    } else {
+      mat = new THREE.MeshBasicMaterial({
+        color: PAINT_COLORS[s.paint!],
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -2,
+      });
+    }
+    const mesh = new THREE.Mesh(g, mat);
+    mesh.userData.src = s.src;
+    if (s.glass) mesh.renderOrder = 1;
+    group.add(mesh);
+    if (s.level !== undefined) levelObjs.push({ level: s.level, obj: mesh });
+    if (s.outline) {
+      const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([...s.pts, s.pts[0]]), lineMat);
+      group.add(line);
+      if (s.level !== undefined) levelObjs.push({ level: s.level, obj: line });
+    }
+  }
+  return { group, levelObjs };
+}
+
 export class Scene3D {
   renderer: THREE.WebGLRenderer;
   scene = new THREE.Scene();
@@ -76,41 +123,9 @@ export class Scene3D {
   setWorld(world: World) {
     this.world = world;
     this.worldGroup.clear();
-    this.levelMeshes = [];
-    const lineMat = new THREE.LineBasicMaterial({ color: 0xc4c4c4 });
-    for (const s of world.surfaces) {
-      const g = surfaceGeometry(s);
-      let mat: THREE.Material;
-      if (s.glass) {
-        mat = new THREE.MeshBasicMaterial({
-          color: GLASS_COLORS[s.glass],
-          transparent: true,
-          opacity: 0.42,
-          depthWrite: false,
-          side: THREE.DoubleSide,
-        });
-      } else if (s.paint === 'white') {
-        const v = s.shade ?? 1;
-        mat = new THREE.MeshBasicMaterial({ color: new THREE.Color(v, v, v) });
-      } else {
-        mat = new THREE.MeshBasicMaterial({
-          color: PAINT_COLORS[s.paint!],
-          polygonOffset: true,
-          polygonOffsetFactor: -1,
-          polygonOffsetUnits: -2,
-        });
-      }
-      const mesh = new THREE.Mesh(g, mat);
-      if (s.glass) mesh.renderOrder = 1;
-      this.worldGroup.add(mesh);
-      if (s.level !== undefined) this.levelMeshes.push({ level: s.level, obj: mesh });
-      if (s.outline) {
-        const pts = [...s.pts, s.pts[0]];
-        const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), lineMat);
-        this.worldGroup.add(line);
-        if (s.level !== undefined) this.levelMeshes.push({ level: s.level, obj: line });
-      }
-    }
+    const built = buildWorldMeshes(world);
+    this.worldGroup.add(built.group);
+    this.levelMeshes = built.levelObjs;
   }
 
   setLevel(level: number) {
