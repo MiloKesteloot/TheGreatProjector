@@ -386,6 +386,15 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'Digit0') stepLevel(-1);
 });
 
+// ---------- Version label (hidden on the first real input) ----------
+const versionEl = $('version');
+versionEl.textContent = `v${__APP_VERSION__}${import.meta.env.DEV ? '-dev' : ''}`;
+const hideVersion = () => {
+  versionEl.classList.add('gone');
+  for (const t of ['keydown', 'pointerdown', 'wheel', 'touchstart']) window.removeEventListener(t, hideVersion);
+};
+for (const t of ['keydown', 'pointerdown', 'wheel', 'touchstart']) window.addEventListener(t, hideVersion);
+
 // ---------- Boot ----------
 // ?room=N&level=M picks the level, ?pose=x,z,yawDeg,pitchDeg the view, ?3d starts unfocused,
 // ?draft plays the level editor's unsaved draft.

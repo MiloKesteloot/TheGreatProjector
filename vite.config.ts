@@ -1,6 +1,16 @@
 import { defineConfig, type Plugin } from 'vite';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { execSync } from 'node:child_process';
+
+/** Version = number of commits, so it goes up with every push/deploy. */
+function appVersion(): string {
+  try {
+    return execSync('git rev-list --count HEAD').toString().trim();
+  } catch {
+    return '?';
+  }
+}
 
 const LEVELS = resolve(__dirname, 'src/levels.json');
 
@@ -43,6 +53,9 @@ function levelFile(): Plugin {
 export default defineConfig({
   base: './',
   plugins: [levelFile()],
+  define: {
+    __APP_VERSION__: JSON.stringify(appVersion()),
+  },
   build: {
     chunkSizeWarningLimit: 1500,
     rollupOptions: {
