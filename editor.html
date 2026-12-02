@@ -8,55 +8,93 @@
   </head>
   <body>
     <div id="app">
-      <aside id="left">
-        <header>
-          <div class="brand">Level editor</div>
-          <div class="row">
-            <button id="btn-save" class="primary">Save</button>
-            <button id="btn-undo" title="Undo (Ctrl+Z)">Undo</button>
-            <button id="btn-redo" title="Redo (Ctrl+Y)">Redo</button>
-            <span id="status" class="status"></span>
-          </div>
-          <div class="row small">
-            <button id="btn-download" title="Download levels.json">Download JSON</button>
-            <button id="btn-import" title="Load a levels.json file">Load JSON…</button>
-          </div>
-        </header>
-        <div id="left-body"></div>
-      </aside>
+      <header id="topbar">
+        <div class="tb-group">
+          <select id="room-select" title="Room"></select>
+          <button id="room-menu" class="icon" title="Room actions">⋯</button>
+        </div>
+        <div class="tb-group" id="level-tabs"></div>
+        <div class="spacer"></div>
+        <div class="tb-group">
+          <button id="btn-undo" class="icon" title="Undo (Ctrl+Z)">↶</button>
+          <button id="btn-redo" class="icon" title="Redo (Ctrl+Y)">↷</button>
+        </div>
+        <div class="tb-group">
+          <span id="status" class="status"></span>
+          <button id="btn-save">Save</button>
+          <button id="file-menu" class="icon" title="Download / load a levels file">⋯</button>
+        </div>
+        <div class="tb-group split">
+          <button id="btn-play" class="primary" title="Play this level from the current view (P)">▶ Play</button>
+          <button id="play-menu" class="primary icon" title="More ways to play">▾</button>
+        </div>
+        <button id="btn-help" class="icon" title="Controls and shortcuts (?)">?</button>
+      </header>
 
       <main id="viewport">
         <canvas id="vp-canvas"></canvas>
         <div id="vp-frame"></div>
         <div id="vp-toolbar">
-          <div class="group">
-            <button id="btn-eye" title="See exactly what the device sees (V)">Eye view</button>
+          <div class="group seg">
+            <button id="btn-eye" title="Exactly what the device sees (V)">Eye view</button>
             <button id="btn-orbit" title="Orbit around the room (V)">Overview</button>
           </div>
           <div class="group">
-            <button id="btn-move" title="Move the selected object (G)">Move</button>
-            <button id="btn-size" title="Resize the selected object (R)">Resize</button>
-            <label class="check"><input type="checkbox" id="chk-snap" checked /> Snap</label>
+            <button id="btn-add" class="primary">+ Add ▾</button>
           </div>
-          <div class="group">
-            <button id="btn-play-view" class="primary" title="Play this level starting from the current view">▶ Play from this view</button>
-            <button id="btn-play-entry" title="Play this level from the room's entry view">▶ from entry</button>
+          <div class="group seg" id="gizmo-tools">
+            <button id="btn-move" title="Move the selection (G)">Move</button>
+            <button id="btn-size" title="Resize the selection (R)">Resize</button>
+            <label class="check" title="Snap to 5 cm steps"><input type="checkbox" id="chk-snap" checked /> Snap</label>
           </div>
         </div>
-        <div id="vp-help">Right-drag to look · WASD to walk (mouse over the view) · click to select · G move · R resize · V switch view</div>
+        <div id="vp-hint"></div>
         <div id="vp-pose"></div>
       </main>
 
-      <aside id="right">
+      <aside id="side">
         <section id="device-panel">
-          <h3 id="dev-title">Device layer</h3>
-          <div id="dev-tools" class="row"></div>
+          <div class="panel-head">
+            <h3>Device screen</h3>
+            <div id="dev-tools" class="seg"></div>
+          </div>
           <canvas id="dev-canvas"></canvas>
           <div id="dev-status" class="dev-status"></div>
-          <p class="help">The live 2D projection from the current view. Dashed outlines are shapes drawn on the device itself; the orange marker is the start.</p>
         </section>
-        <div id="props"></div>
+        <div id="inspector"></div>
+        <details id="object-list">
+          <summary></summary>
+          <ul class="list"></ul>
+        </details>
       </aside>
+    </div>
+
+    <div id="help" hidden>
+      <div class="help-card">
+        <h2>Level editor</h2>
+        <div class="help-cols">
+          <div>
+            <h4>3D view</h4>
+            <p><b>Drag</b> to look around · <b>WASD</b>/arrows to walk (mouse over the view)</p>
+            <p><b>Click</b> an object to select it — near misses count</p>
+            <p><b>G</b> move · <b>R</b> resize · <b>V</b> eye view / overview</p>
+            <p>Overview: drag to orbit, scroll to zoom, <b>double-click the floor</b> to stand there</p>
+            <p>Faint objects belong to other levels of this room</p>
+          </div>
+          <div>
+            <h4>Device screen</h4>
+            <p>The live 2D level from the current view</p>
+            <p>Pick a shape tool and <b>drag</b> to draw a shape fixed to the device</p>
+            <p>Drag shapes to move, drag their edges to resize</p>
+            <p>Drag the <b>orange marker</b> to move the start</p>
+            <h4>Everywhere</h4>
+            <p><b>Ctrl+Z / Ctrl+Y</b> undo / redo · <b>Ctrl+S</b> save · <b>Ctrl+D</b> duplicate</p>
+            <p><b>Delete</b> remove · <b>Esc</b> deselect · <b>P</b> play · <b>[ ]</b> previous / next level</p>
+            <p>Drag a number field's <b>label</b> left/right to scrub its value</p>
+          </div>
+        </div>
+        <button id="help-close" class="primary">Got it</button>
+      </div>
     </div>
     <script type="module" src="/src/editor/main.ts"></script>
   </body>

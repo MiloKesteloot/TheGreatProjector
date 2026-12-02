@@ -23,18 +23,21 @@ edits become the real levels (commit them like any other change). On the deploye
 can't write files — use Download JSON / Load JSON… instead. Unsaved work is kept in the browser
 as a draft and offered back next time.
 
+- **Top bar** — pick the room (⋯ for new / duplicate / rename / delete), switch levels with the
+  tabs (+ adds one, ⋯ for more; click the active tab to see its settings), undo/redo, save, and
+  ▶ Play (from your current view; ▾ for other ways to play).
 - **3D view** — *Eye view* is exactly what the device sees (dashed frame = the capture area):
-  right-drag to look, WASD to walk. *Overview* orbits the room (V toggles). Click an object to
-  select it; drag the gizmo to move (G) or resize (R). Snap rounds to 5 cm.
-- **Device layer** (right) — the live 2D projection from the current view. Draw device-fixed
-  shapes with *+ Solid / + Hazard / + Goal*, drag to move, drag edges to resize, Delete to remove.
-  Drag the orange marker to move the level's start. The line below says whether the start would be
-  accepted from this view.
-- **Objects** — box, paint (on the wall you're facing), glass, and **no-walk zones** (a slightly
-  raised floor area the player can't walk onto). Any object except no-walk zones can be limited to a
-  single level with *Exists in*.
-- **▶ Play from this view** opens the game on the current level and view using your draft.
-- Undo/redo: Ctrl+Z / Ctrl+Y. Duplicate: Ctrl+D.
+  drag to look, WASD to walk. *Overview* orbits the room; double-click the floor to stand there
+  (V toggles). Click to select — near misses count. G / R switch the gizmo between move and resize.
+  *+ Add* places a box, paint, glass pane or no-walk zone where you're looking. Faint objects
+  belong to another level of the room.
+- **Device screen** (right) — the live 2D projection from the current view. Draw device-fixed
+  shapes with *+ Solid / + Hazard / + Goal*, drag to move, drag edges to resize. Drag the orange
+  marker to move the start; the line below says whether the game would accept it from this view.
+- **Inspector** (below it) — edits whatever is selected; with nothing selected it shows the level
+  and room settings (names, hint, room size, entry view). Fields update live as you type, and you
+  can drag a field's label sideways to scrub the value.
+- Press **?** in the editor for all shortcuts.
 
 Pushing to `main` deploys to GitHub Pages via `.github/workflows/deploy.yml`
 (once, in the repo settings: Pages → Source → "GitHub Actions").

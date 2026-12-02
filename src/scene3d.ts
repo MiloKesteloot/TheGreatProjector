@@ -2,7 +2,11 @@ import * as THREE from 'three';
 import type { Surface, World } from './world';
 import { DEVICE_VFOV, EYE_HEIGHT, type Pose } from './projection';
 
-export const VIEW_VFOV = 75; // the 3D view is wider than the device so the capture frame fits inside it
+export const VIEW_VFOV = 75; // wider than the device, so the capture frame fits inside the 3D view
+
+// Where the device sits when held in the hand (camera space).
+const HAND_POS = new THREE.Vector3(0.33, -0.24, -0.6);
+const HAND_ROT = new THREE.Euler(0.12, -0.32, 0.02);
 
 const PAINT_COLORS: Record<string, number> = { black: 0x141414, red: 0xd8303a, purple: 0x8a3ffc };
 const GLASS_COLORS: Record<string, number> = { red: 0xff2a3a, blue: 0x2f63ff, yellow: 0xffd000 };
@@ -89,8 +93,8 @@ export class Scene3D {
 
     // The handheld device.
     this.previewCanvas = document.createElement('canvas');
-    this.previewCanvas.width = 640;
-    this.previewCanvas.height = 480;
+    this.previewCanvas.width = 1024;
+    this.previewCanvas.height = 768;
     this.previewTexture = new THREE.CanvasTexture(this.previewCanvas);
     this.previewTexture.colorSpace = THREE.SRGBColorSpace;
     this.previewTexture.anisotropy = 4;
@@ -111,8 +115,8 @@ export class Scene3D {
     );
     lens.position.set(0.11, 0.1075 + 0.006, 0);
     this.device.add(lens);
-    this.device.position.set(0.33, -0.24, -0.6);
-    this.device.rotation.set(0.12, -0.32, 0.02);
+    this.device.position.copy(HAND_POS);
+    this.device.rotation.copy(HAND_ROT);
     this.hudScene.add(this.device);
     this.hudScene.add(new THREE.HemisphereLight(0xffffff, 0x888888, 2.2));
     const key = new THREE.DirectionalLight(0xffffff, 1.4);
@@ -172,6 +176,23 @@ export class Scene3D {
     const fh = h * k;
     const fw = (fh * 4) / 3;
     return { left: (w - fw) / 2, top: (h - fh) / 2, width: fw, height: fh };
+  }
+
+  /**
+   * Raise the device from the hand (t = 0) to the eyes (t = 1). At t = 1 its screen exactly covers
+   * the centred 4:3 letterbox whose height is `lbFrac` of the window, so the crisp 2D view can take
+   * over seamlessly.
+   */
+  setDeviceLift(t: number, lbFrac: number) {
+    const k = Math.min(1, Math.max(0, t));
+    const d = 0.18 / (2 * lbFrac * Math.tan(((VIEW_VFOV / 2) * Math.PI) / 180));
+    const eye = new THREE.Vector3(0, -0.004, -d - 0.0155);
+    this.device.position.lerpVectors(HAND_POS, eye, k);
+    // A slight arc so it swings up rather than sliding.
+    this.device.position.y -= Math.sin(k * Math.PI) * 0.035;
+    this.device.position.x += Math.sin(k * Math.PI) * 0.02;
+    const s = 1 - k;
+    this.device.rotation.set(HAND_ROT.x * s + Math.sin(k * Math.PI) * 0.12, HAND_ROT.y * s, HAND_ROT.z * s);
   }
 
   setDeviceFlash(on: boolean) {

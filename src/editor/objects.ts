@@ -12,6 +12,7 @@ export interface Bounds {
 }
 
 const THIN = 0.02;
+const EYE = 1.6;
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
 const mid = (a: number, b: number) => (a + b) / 2;
 const span = (a: number, b: number) => Math.abs(b - a);
@@ -95,7 +96,7 @@ export function applyBounds(o: ObjData, b: Bounds) {
 }
 
 /** The wall the pose is looking at, and where along it. */
-function facedWall(room: RoomData, pose: Pose): { wall: Wall; a: number } {
+function facedWall(room: RoomData, pose: Pose): { wall: Wall; a: number; t: number } {
   const [w, d] = room.size;
   const fx = -Math.sin(pose.yaw);
   const fz = -Math.cos(pose.yaw);
@@ -105,14 +106,20 @@ function facedWall(room: RoomData, pose: Pose): { wall: Wall; a: number } {
   if (fx < -1e-6) { const t = (-w / 2 - pose.x) / fx; hits.push({ wall: 'west', t, a: pose.z + fz * t }); }
   if (fx > 1e-6) { const t = (w / 2 - pose.x) / fx; hits.push({ wall: 'east', t, a: pose.z + fz * t }); }
   hits.sort((p, q) => p.t - q.t);
-  return hits[0] ?? { wall: 'north', a: 0 };
+  return hits[0] ?? { wall: 'north', a: 0, t: 2 };
 }
 
+/** New objects appear where you're looking: on the floor spot or wall point at the view centre. */
 export function newObject(type: ObjData['type'], room: RoomData, pose: Pose): ObjData {
   const fx = -Math.sin(pose.yaw);
   const fz = -Math.cos(pose.yaw);
-  const px = r3(pose.x + fx * 2);
-  const pz = r3(pose.z + fz * 2);
+  const [w, d, h] = room.size;
+  // Distance along the floor to where the centre of the view meets the floor (or 2 m ahead).
+  let dist = pose.pitch < -0.1 ? EYE / Math.tan(-pose.pitch) : 2;
+  const wallT = facedWall(room, pose).t;
+  dist = Math.min(Math.max(dist, 0.8), Math.max(0.8, wallT - 0.5), 6);
+  const px = r3(Math.max(-w / 2 + 0.4, Math.min(w / 2 - 0.4, pose.x + fx * dist)));
+  const pz = r3(Math.max(-d / 2 + 0.4, Math.min(d / 2 - 0.4, pose.z + fz * dist)));
   switch (type) {
     case 'box':
       return { type: 'box', x: r3(px - 0.25), y: 0, z: r3(pz - 0.25), sx: 0.5, sy: 0.5, sz: 0.5, color: 'black' };
@@ -123,8 +130,9 @@ export function newObject(type: ObjData['type'], room: RoomData, pose: Pose): Ob
         ? { type: 'glass', facing: 'z', at: pz, a0: r3(px - 0.4), a1: r3(px + 0.4), y0: 1, y1: 1.8, color: 'red' }
         : { type: 'glass', facing: 'x', at: px, a0: r3(pz - 0.4), a1: r3(pz + 0.4), y0: 1, y1: 1.8, color: 'red' };
     case 'paint': {
-      const { wall, a } = facedWall(room, pose);
-      return { type: 'paint', wall, a0: r3(a - 0.3), a1: r3(a + 0.3), y0: 1.4, y1: 1.5, color: 'black' };
+      const { wall, a, t } = facedWall(room, pose);
+      const y = Math.max(0.1, Math.min(h - 0.1, EYE + t * Math.tan(pose.pitch)));
+      return { type: 'paint', wall, a0: r3(a - 0.3), a1: r3(a + 0.3), y0: r3(y - 0.05), y1: r3(y + 0.05), color: 'black' };
     }
   }
 }

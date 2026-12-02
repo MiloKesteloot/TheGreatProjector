@@ -15,10 +15,15 @@ const frameEl = $('frame');
 const titleEl = $('title');
 const hintEl = $('hint');
 const fadeEl = $('fade');
+const menuEl = $('menu');
 const ctx2d = canvas2d.getContext('2d')!;
 
 const scene = new Scene3D(canvas3d);
 const previewCtx = scene.previewCanvas.getContext('2d')!;
+
+const params = new URLSearchParams(location.search);
+/** Debug/testing: don't require pointer lock (headless browsers can't lock). */
+const NO_LOCK = params.has('nolock');
 
 // ---------- State ----------
 type Mode = '2d' | 'to3d' | '3d' | 'to2d' | 'won' | 'dead' | 'fade' | 'end';
@@ -36,35 +41,118 @@ let modeT = 0; // time spent in the current mode
 let time = 0;
 let flashT = 0; // device/character red flash timer
 let pushFrom = { x: 0, y: 0 };
+let unfocusFrom = { x: 0, y: 0 }; // where the character was when you unfocused
 let level2Timer = 0;
 let deaths = 0;
 let shown3dHelp = false;
+
+/** 'title' before the game starts, 'pause' when paused, null while playing. */
+let menu: 'title' | 'pause' | null = 'title';
+let resumeRequested = false;
 
 let preview: { proj: Projection; check: StartCheck } | null = null;
 let previewPoseKey = '';
 
 const level = () => ROOMS[roomIdx].levels[levelIdx];
 
+// Transition timings (seconds)
+const UNFOCUS_FADE = 0.2; // room fades in around the raised device
+const UNFOCUS_LOWER = 0.75; // device lowers to the hand
+const FOCUS_RAISE = 0.75; // device raised to the eyes
+const FOCUS_FADE = 0.2; // the crisp 2D view takes over
+
 // ---------- Input ----------
 const keys = new Set<string>();
 const pressed = new Set<string>();
 window.addEventListener('keydown', (e) => {
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
+  if (menu) {
+    if (e.code === 'Enter' && menu === 'title') startOrResume();
+    return;
+  }
+  if (e.code === 'Escape') {
+    openMenu('pause');
+    return;
+  }
   if (!keys.has(e.code)) pressed.add(e.code);
   keys.add(e.code);
 });
 window.addEventListener('keyup', (e) => keys.delete(e.code));
-window.addEventListener('blur', () => keys.clear());
-
-// The mouse stays locked across 2D/3D switches (only Esc releases it). A click anywhere re-locks it
-// once the 3D side has been revealed. Mouse movement is ignored while in 2D.
-window.addEventListener('click', () => {
-  if (unfocusUnlocked && document.pointerLockElement !== canvas3d) canvas3d.requestPointerLock();
-});
 document.addEventListener('mousemove', (e) => {
-  if (document.pointerLockElement !== canvas3d || mode !== '3d') return;
+  if (menu || mode !== '3d' || (!NO_LOCK && document.pointerLockElement !== canvas3d)) return;
   pose.yaw -= e.movementX * 0.0022;
   pose.pitch = Math.max(-1.45, Math.min(1.45, pose.pitch - e.movementY * 0.0022));
+});
+
+// ---------- Menus & pointer lock ----------
+// The game only runs while the mouse is locked. Losing the lock (Esc, tabbing out, ...) pauses it,
+// and Resume re-locks the mouse.
+function openMenu(kind: 'title' | 'pause') {
+  if (menu === 'title' && kind === 'pause') return;
+  menu = kind;
+  resumeRequested = false;
+  keys.clear();
+  pressed.clear();
+  document.body.dataset.menu = kind;
+  $('menu-play').textContent = kind === 'title' ? (params.has('draft') ? 'Playtest' : 'Play') : 'Resume';
+  $('menu-heading').textContent = kind === 'title' ? '' : 'Paused';
+  $('menu-restart').hidden = kind === 'title';
+  $('menu-controls-3d').hidden = !unfocusUnlocked;
+  $('menu-note').textContent = '';
+  menuEl.hidden = false;
+  if (document.pointerLockElement) document.exitPointerLock();
+}
+
+function closeMenu() {
+  const wasTitle = menu === 'title';
+  menu = null;
+  resumeRequested = false;
+  delete document.body.dataset.menu;
+  menuEl.hidden = true;
+  last = performance.now(); // don't count the paused time
+  if (wasTitle) introduceLevel();
+}
+
+function startOrResume() {
+  if (NO_LOCK) {
+    closeMenu();
+    return;
+  }
+  resumeRequested = true;
+  $('menu-note').textContent = '';
+  try {
+    const r = canvas3d.requestPointerLock() as unknown as Promise<void> | undefined;
+    r?.catch?.(() => {
+      resumeRequested = false;
+      $('menu-note').textContent = 'The browser needs a moment — click again.';
+    });
+  } catch {
+    resumeRequested = false;
+  }
+}
+
+document.addEventListener('pointerlockchange', () => {
+  if (NO_LOCK) return;
+  const locked = document.pointerLockElement === canvas3d;
+  if (locked && menu && resumeRequested) closeMenu();
+  else if (!locked && !menu) openMenu('pause');
+});
+document.addEventListener('pointerlockerror', () => {
+  resumeRequested = false;
+  $('menu-note').textContent = 'Couldn’t capture the mouse — click again.';
+});
+window.addEventListener('blur', () => {
+  keys.clear();
+  if (!menu) openMenu('pause');
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && !menu) openMenu('pause');
+});
+
+$('menu-play').addEventListener('click', startOrResume);
+$('menu-restart').addEventListener('click', () => {
+  jumpToLevel(roomIdx, levelIdx, true);
+  startOrResume();
 });
 
 // ---------- Layout ----------
@@ -74,15 +162,6 @@ function letterbox() {
   const s = Math.min(W / 4, H / 3);
   return { left: (W - 4 * s) / 2, top: (H - 3 * s) / 2, width: 4 * s, height: 3 * s };
 }
-type Rect = ReturnType<typeof letterbox>;
-function placeCanvas2d(r: Rect) {
-  Object.assign(canvas2d.style, {
-    left: `${r.left}px`,
-    top: `${r.top}px`,
-    width: `${r.width}px`,
-    height: `${r.height}px`,
-  });
-}
 function onResize() {
   W = window.innerWidth;
   H = window.innerHeight;
@@ -91,20 +170,18 @@ function onResize() {
   const dpr = Math.min(window.devicePixelRatio, 2);
   canvas2d.width = Math.round(lb.width * dpr);
   canvas2d.height = Math.round(lb.height * dpr);
-  if (mode === '2d' || mode === 'won' || mode === 'dead') placeCanvas2d(lb);
+  Object.assign(canvas2d.style, { left: `${lb.left}px`, top: `${lb.top}px`, width: `${lb.width}px`, height: `${lb.height}px` });
   const f = scene.captureFrame(W, H);
   Object.assign(frameEl.style, { left: `${f.left}px`, top: `${f.top}px`, width: `${f.width}px`, height: `${f.height}px` });
+  if (menu || mode === '2d' || mode === 'won' || mode === 'dead' || mode === 'end') draw2d(mode === '2d' ? { x: char.x, y: char.y, facing } : null);
+  if (mode === '3d' && world) scene.render(pose, true); // keep the room visible behind a menu
 }
 window.addEventListener('resize', onResize);
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
-const lerpRect = (a: Rect, b: Rect, t: number): Rect => ({
-  left: lerp(a.left, b.left, t),
-  top: lerp(a.top, b.top, t),
-  width: lerp(a.width, b.width, t),
-  height: lerp(a.height, b.height, t),
-});
+const clamp01 = (t: number) => Math.max(0, Math.min(1, t));
+const lift = (t: number) => scene.setDeviceLift(t, letterbox().height / H);
 
 // ---------- UI text ----------
 let hintTimeout = 0;
@@ -136,27 +213,31 @@ function setMode(m: Mode) {
   document.body.dataset.mode = m;
 }
 
+function introduceLevel() {
+  showTitle(level().name);
+  showHint(level().hint ?? '', level().hint ? 6 : 0);
+}
+
 /** Start a level while in 2D, keeping the current view. */
-function enterLevel(i: number) {
+function enterLevel(i: number, quiet = false) {
   levelIdx = i;
   scene.setLevel(i);
   level2Timer = 0;
   deaths = 0;
   if (roomIdx === 0 && i === 1) unfocusUnlocked = true;
-  showTitle(level().name);
-  showHint(level().hint ?? '', level().hint ? 6 : 0);
+  if (!quiet) introduceLevel();
   const p = project(world, pose, levelIdx, level().device);
   const chk = checkStart(level().start[0], level().start[1], p);
+  proj = p;
   if (chk.ok) {
-    proj = p;
     start = { x: chk.x, y: chk.y };
     char.setSolid(p.solid);
     char.reset(start.x, start.y);
+    canvas3d.style.opacity = '0';
     setMode('2d');
-    placeCanvas2d(letterbox());
+    draw2d({ x: char.x, y: char.y, facing });
   } else {
     // The new start doesn't fit this view: pull out so the player can fix it.
-    proj = p;
     start = { x: level().start[0], y: level().start[1] };
     char.reset(start.x, start.y);
     beginUnfocus();
@@ -167,9 +248,10 @@ function enterLevel(i: number) {
 
 function beginUnfocus() {
   previewPoseKey = '';
+  unfocusFrom = { x: char.x, y: char.y };
   showHint('');
+  lift(1);
   setMode('to3d');
-  canvas2d.style.display = 'block';
 }
 
 function tryFocus() {
@@ -187,11 +269,6 @@ function tryFocus() {
   char.reset(start.x, start.y);
   showHint('');
   setMode('to2d');
-  canvas2d.style.display = 'block';
-}
-
-function win() {
-  setMode('won');
 }
 
 function advance() {
@@ -221,13 +298,15 @@ function updatePreview(force = false) {
   preview = { proj: p, check: checkStart(sx, sy, p) };
 }
 
-function drawPreview() {
+/** Draw the device screen. `charAt` overrides where the character is drawn. */
+function drawPreview(charAt?: { x: number; y: number }, projOverride?: Projection | null) {
   if (!preview) return;
   const chk = preview.check;
-  const ch: CharDraw = chk.ok
-    ? { x: chk.x, y: chk.y, facing: 1 }
-    : { x: level().start[0], y: level().start[1], facing: 1, flash: true };
-  drawScene(previewCtx, preview.proj, ch, { time: chk.ok ? time : flashT > 0 ? time : 0 });
+  let ch: CharDraw;
+  if (charAt) ch = { x: charAt.x, y: charAt.y, facing };
+  else if (chk.ok) ch = { x: chk.x, y: chk.y, facing: 1 };
+  else ch = { x: level().start[0], y: level().start[1], facing: 1, flash: true };
+  drawScene(previewCtx, projOverride ?? preview.proj, ch, { time: chk.ok || charAt ? time : flashT > 0 ? time : 0 });
   scene.previewTexture.needsUpdate = true;
 }
 
@@ -236,10 +315,12 @@ let last = performance.now();
 function frame(now: number) {
   const dt = Math.min(1 / 30, (now - last) / 1000);
   last = now;
-  time += dt;
-  modeT += dt;
-  flashT = Math.max(0, flashT - dt);
-  update(dt);
+  if (!menu) {
+    time += dt;
+    modeT += dt;
+    flashT = Math.max(0, flashT - dt);
+    update(dt);
+  }
   pressed.clear();
   requestAnimationFrame(frame);
 }
@@ -264,7 +345,7 @@ function update(dt: number) {
       if (input.left !== input.right) facing = input.right ? 1 : -1;
       char.update(dt, input);
       if (proj) {
-        if (circleTouchesMP(char.x, char.y, CHAR_R, proj.goal)) win();
+        if (circleTouchesMP(char.x, char.y, CHAR_R, proj.goal)) setMode('won');
         else if (circleTouchesMP(char.x, char.y, CHAR_R * 0.85, proj.hazard) || char.y < -CHAR_R * 2) die();
       }
       if (roomIdx === 0 && levelIdx === 1) {
@@ -288,21 +369,23 @@ function update(dt: number) {
       break;
     }
     case 'to3d': {
-      const t = ease(Math.min(1, modeT / 0.8));
+      // Look at the device screen, then the room fades in around it and the device lowers.
       updatePreview();
-      drawPreview();
+      if (modeT < UNFOCUS_FADE) {
+        drawPreview(unfocusFrom, proj);
+        lift(1);
+      } else {
+        drawPreview();
+        lift(1 - ease(clamp01((modeT - UNFOCUS_FADE) / UNFOCUS_LOWER)));
+      }
+      canvas3d.style.opacity = String(clamp01(modeT / UNFOCUS_FADE));
       scene.render(pose, true);
-      canvas3d.style.opacity = '1';
-      const dev = scene.deviceScreenRect(W, H);
-      placeCanvas2d(lerpRect(letterbox(), dev, t));
-      canvas2d.style.opacity = String(1 - Math.max(0, (modeT - 0.6) / 0.2));
-      draw2d(null);
-      if (modeT >= 0.8) {
-        canvas2d.style.display = 'none';
+      if (modeT >= UNFOCUS_FADE + UNFOCUS_LOWER) {
+        lift(0);
         setMode('3d');
         if (!shown3dHelp && flashT === 0) {
           shown3dHelp = true;
-          showHint('WASD to walk · click, then mouse to look · SPACE to focus', 8);
+          showHint('WASD to walk · mouse to look · SPACE to look through the device', 8);
         }
       }
       break;
@@ -315,26 +398,24 @@ function update(dt: number) {
         const len = Math.hypot(fwd, str);
         const sy = Math.sin(pose.yaw);
         const cy = Math.cos(pose.yaw);
-        const dx = ((-sy * fwd + cy * str) / len) * speed;
-        const dz = ((-cy * fwd - sy * str) / len) * speed;
-        movePlayer(world, pose, dx, dz);
+        movePlayer(world, pose, ((-sy * fwd + cy * str) / len) * speed, ((-cy * fwd - sy * str) / len) * speed);
       }
       updatePreview();
       drawPreview();
+      lift(0);
       scene.render(pose, true);
-      document.body.classList.toggle('unlocked', document.pointerLockElement !== canvas3d);
       if (space) tryFocus();
       break;
     }
     case 'to2d': {
-      const t = ease(Math.min(1, modeT / 0.8));
+      // Raise the device to the eyes; once its screen fills the view, the crisp 2D view takes over.
+      const t = ease(clamp01(modeT / FOCUS_RAISE));
+      drawPreview({ x: lerp(pushFrom.x, start.x, t), y: lerp(pushFrom.y, start.y, t) }, proj);
+      lift(t);
       scene.render(pose, true);
-      const dev = scene.deviceScreenRect(W, H);
-      placeCanvas2d(lerpRect(dev, letterbox(), t));
-      canvas2d.style.opacity = '1';
-      canvas3d.style.opacity = String(1 - Math.max(0, (modeT - 0.5) / 0.3));
-      draw2d({ x: lerp(pushFrom.x, start.x, t), y: lerp(pushFrom.y, start.y, t), facing: 1 });
-      if (modeT >= 0.8) {
+      draw2d({ x: start.x, y: start.y, facing: 1 });
+      canvas3d.style.opacity = String(1 - clamp01((modeT - FOCUS_RAISE) / FOCUS_FADE));
+      if (modeT >= FOCUS_RAISE + FOCUS_FADE) {
         canvas3d.style.opacity = '0';
         char.reset(start.x, start.y);
         setMode('2d');
@@ -346,7 +427,6 @@ function update(dt: number) {
       if (modeT > 0.6) {
         loadRoom(roomIdx + 1);
         fadeEl.style.opacity = '0';
-        canvas3d.style.opacity = '0';
         showTitle(ROOMS[roomIdx].name, 1.4);
         enterLevel(0);
       }
@@ -362,13 +442,11 @@ function draw2d(ch: CharDraw | null, flash = false) {
   drawScene(ctx2d, proj, ch ? { ...ch, flash: flash || ch.flash } : null, { time });
 }
 
-/** Debug: jump straight to a level (keys 9 / 0). Keeps the view within a room. */
-function jumpToLevel(room: number, lvl: number) {
+/** Jump straight to a level (debug keys 9 / 0, and Restart). Keeps the view within a room. */
+function jumpToLevel(room: number, lvl: number, keepUnlock = false) {
   if (room !== roomIdx) loadRoom(room);
-  unfocusUnlocked = true;
+  if (!keepUnlock) unfocusUnlocked = true;
   canvas3d.style.opacity = '0';
-  canvas2d.style.display = 'block';
-  canvas2d.style.opacity = '1';
   fadeEl.style.opacity = '0';
   titleEl.classList.remove('show');
   enterLevel(lvl);
@@ -381,7 +459,7 @@ function stepLevel(dir: 1 | -1) {
   jumpToLevel(r, l);
 }
 window.addEventListener('keydown', (e) => {
-  if (e.repeat) return;
+  if (e.repeat || menu) return;
   if (e.code === 'Digit9') stepLevel(1);
   if (e.code === 'Digit0') stepLevel(-1);
 });
@@ -397,8 +475,7 @@ for (const t of ['keydown', 'pointerdown', 'wheel', 'touchstart']) window.addEve
 
 // ---------- Boot ----------
 // ?room=N&level=M picks the level, ?pose=x,z,yawDeg,pitchDeg the view, ?3d starts unfocused,
-// ?draft plays the level editor's unsaved draft.
-const params = new URLSearchParams(location.search);
+// ?draft plays the level editor's unsaved draft, ?nolock skips mouse capture (testing).
 const startRoom = Math.max(0, Math.min(ROOMS.length - 1, Number(params.get('room') ?? 1) - 1));
 loadRoom(startRoom);
 const startLevel = Math.max(0, Math.min(ROOMS[startRoom].levels.length - 1, Number(params.get('level') ?? 1) - 1));
@@ -409,10 +486,12 @@ if (poseParam && poseParam.length === 4 && poseParam.every(Number.isFinite)) {
 }
 onResize();
 canvas3d.style.opacity = '0';
-enterLevel(startLevel);
+enterLevel(startLevel, true);
 if (params.has('3d') && mode === '2d') {
   setMode('3d');
-  canvas2d.style.display = 'none';
+  lift(0);
   canvas3d.style.opacity = '1';
+  scene.render(pose, true);
 }
+openMenu('title');
 requestAnimationFrame(frame);

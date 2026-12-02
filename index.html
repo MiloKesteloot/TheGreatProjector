@@ -7,13 +7,32 @@
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
   </head>
   <body data-mode="2d">
-    <canvas id="view3d"></canvas>
     <canvas id="view2d"></canvas>
+    <canvas id="view3d"></canvas>
     <div id="frame"></div>
     <div id="crosshair"></div>
     <div id="title"></div>
     <div id="hint"></div>
     <div id="fade"></div>
+    <div id="menu" hidden>
+      <div class="menu-card">
+        <div class="logo">
+          <img src="./favicon.svg" alt="" width="56" height="56" />
+          <h1>Great Projector</h1>
+        </div>
+        <h2 id="menu-heading"></h2>
+        <div class="menu-buttons">
+          <button id="menu-play" class="primary">Play</button>
+          <button id="menu-restart">Restart level</button>
+        </div>
+        <p id="menu-note"></p>
+        <div class="menu-controls">
+          <div><kbd>←</kbd><kbd>→</kbd> move <kbd>↑</kbd> jump</div>
+          <div id="menu-controls-3d"><kbd>Space</kbd> unfocus / focus · <kbd>WASD</kbd> walk · mouse to look</div>
+          <div><kbd>Esc</kbd> pause</div>
+        </div>
+      </div>
+    </div>
     <div id="version"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>

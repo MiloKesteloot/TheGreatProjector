@@ -61,16 +61,29 @@ export class DeviceEditor {
     return this.snap ? Math.round(v / 5) * 5 : Math.round(v * 10) / 10;
   }
 
+  /** The device shape nearest the point (within a few units); inside several → the smallest. */
   private hitRect(x: number, y: number): { layer: Layer; index: number } | null {
     if (!this.level) return null;
-    for (const layer of [...LAYERS].reverse()) {
-      const rs = this.level.device[layer];
-      for (let i = rs.length - 1; i >= 0; i--) {
-        const [x0, y0, x1, y1] = norm(rs[i]);
-        if (x >= x0 - 2 && x <= x1 + 2 && y >= y0 - 2 && y <= y1 + 2) return { layer, index: i };
-      }
+    let best: { layer: Layer; index: number } | null = null;
+    let bestD = 8;
+    let bestA = Infinity;
+    for (const layer of LAYERS) {
+      this.level.device[layer].forEach((r, i) => {
+        const [x0, y0, x1, y1] = norm(r);
+        const d = Math.hypot(Math.max(x0 - x, 0, x - x1), Math.max(y0 - y, 0, y - y1));
+        const a = (x1 - x0) * (y1 - y0);
+        if (d < bestD || (d === bestD && a < bestA)) {
+          best = { layer, index: i };
+          bestD = d;
+          bestA = a;
+        }
+      });
     }
-    return null;
+    return best;
+  }
+
+  private nearStart(x: number, y: number) {
+    return !!this.level && Math.hypot(x - this.level.start[0], y - this.level.start[1]) < 14;
   }
 
   private edgesNear(r: Rect, x: number, y: number): [boolean, boolean, boolean, boolean] | null {
@@ -96,7 +109,7 @@ export class DeviceEditor {
       return;
     }
     const [stx, sty] = lv.start;
-    if (Math.hypot(x - stx, y - sty) < 10) {
+    if (this.nearStart(x, y)) {
       this.drag = { kind: 'start', from: [x, y], orig: [stx, sty] };
       this.setSel('start');
       return;
@@ -169,8 +182,7 @@ export class DeviceEditor {
     if (!this.level) return;
     let cursor = this.tool === 'select' ? 'default' : 'crosshair';
     if (this.tool === 'select') {
-      const [stx, sty] = this.level.start;
-      if (Math.hypot(x - stx, y - sty) < 10) cursor = 'grab';
+      if (this.nearStart(x, y)) cursor = 'grab';
       else if (this.sel && this.sel !== 'start' && this.level.device[this.sel.layer][this.sel.index]) {
         const e = this.edgesNear(this.level.device[this.sel.layer][this.sel.index], x, y);
         if (e) cursor = (e[0] || e[2]) && (e[1] || e[3]) ? 'move' : e[0] || e[2] ? 'ew-resize' : 'ns-resize';

@@ -11,7 +11,7 @@ import {
   type ObjData,
   type Rect,
 } from '../data';
-import { project, type Pose, type Projection } from '../projection';
+import { project } from '../projection';
 import { checkStart, type StartCheck } from '../physics2d';
 import type { World } from '../world';
 import { Viewport, isTyping } from './viewport';
@@ -19,9 +19,11 @@ import { DeviceEditor, type DevSel, type Layer, type Tool } from './device';
 import { objBounds, applyBounds, freeAxes, newObject, describe, type Bounds } from './objects';
 
 const DEV = import.meta.env.DEV;
-const $ = (id: string) => document.getElementById(id)!;
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
-// ---------- State ----------
+// ======================================================================
+// State
+// ======================================================================
 let data: GameData = { version: 1, rooms: [] };
 let savedJSON = '';
 let roomI = 0;
@@ -34,53 +36,72 @@ let world: World | null = null;
 let worldDirty = true;
 let version = 0;
 let previewKey = '';
-let gizmoMode: 'translate' | 'scale' = 'translate';
-let snap = true;
+let inspectorKey = '';
 
 const room = (): RoomData => data.rooms[roomI];
 const level = (): LevelDef => room().levels[levelI];
+const snapshot = () => JSON.stringify(data);
+const isDirty = () => snapshot() !== savedJSON;
+const r3 = (v: number) => Math.round(v * 1000) / 1000;
+const toDeg = (r: number) => Math.round(((r * 180) / Math.PI) * 10) / 10;
 
-// ---------- Views ----------
-const viewport = new Viewport($('vp-canvas') as HTMLCanvasElement, $('vp-frame'), {
+// ======================================================================
+// Views
+// ======================================================================
+const viewport = new Viewport($<HTMLCanvasElement>('vp-canvas'), $('vp-frame'), {
   pick(i) {
-    selObj = i;
-    if (i !== null) devSel = null;
-    refresh(false);
+    select(i === null ? null : { obj: i });
   },
   gizmoChange(b: Bounds) {
     if (selObj === null) return;
     const o = room().objects[selObj];
     const orig = objBounds(o, room());
     const free = freeAxes(o);
-    const center = b.center.map((v, a) => (free.move[a] ? v : orig.center[a])) as Bounds['center'];
-    const size = b.size.map((v, a) => (free.size[a] ? v : orig.size[a])) as Bounds['size'];
-    applyBounds(o, { center, size });
-    live();
+    applyBounds(o, {
+      center: b.center.map((v, a) => (free.move[a] ? v : orig.center[a])) as Bounds['center'],
+      size: b.size.map((v, a) => (free.size[a] ? v : orig.size[a])) as Bounds['size'],
+    });
+    live(true);
   },
-  gizmoEnd() {
-    commit();
-  },
+  gizmoEnd: () => commit(),
+  poseMoved: () => {},
 });
 
-const device = new DeviceEditor($('dev-canvas') as HTMLCanvasElement, {
+const device = new DeviceEditor($<HTMLCanvasElement>('dev-canvas'), {
   select(s) {
-    devSel = s;
-    if (s !== null) selObj = null;
-    refresh(false);
+    select(s === null ? null : { dev: s });
   },
   live() {
-    // Device shapes don't affect the 3D world; just refresh the preview and fields.
     version++;
-    renderProps();
+    renderInspector(true);
   },
   commit,
 });
 
-// ---------- History / persistence ----------
-function snapshot() {
-  return JSON.stringify(data);
+// ======================================================================
+// Selection
+// ======================================================================
+type Sel = { obj: number } | { dev: Exclude<DevSel, null> } | null;
+
+function select(s: Sel) {
+  selObj = s && 'obj' in s ? s.obj : null;
+  devSel = s && 'dev' in s ? s.dev : null;
+  device.sel = devSel;
+  syncSelection();
+  renderInspector();
+  renderObjectList();
+  renderChrome();
 }
 
+function syncSelection() {
+  const o = selObj !== null ? room().objects[selObj] : undefined;
+  if (o) viewport.setSelection(selObj, objBounds(o, room()), freeAxes(o));
+  else viewport.setSelection(null, null);
+}
+
+// ======================================================================
+// History & persistence
+// ======================================================================
 function commit() {
   const j = snapshot();
   if (history[hIdx] !== j) {
@@ -94,13 +115,13 @@ function commit() {
   refresh();
 }
 
-/** Data changed mid-drag: update the 3D view and preview, but don't record history yet. */
-function live() {
+/** Data changed mid-edit (dragging, typing): update views without an undo step. */
+function live(fromViewport = false) {
   worldDirty = true;
   version++;
   rebuildWorld();
   syncSelection();
-  renderProps();
+  if (fromViewport) renderInspector(true);
 }
 
 function restore(idx: number) {
@@ -110,6 +131,7 @@ function restore(idx: number) {
   levelI = Math.min(levelI, room().levels.length - 1);
   if (selObj !== null && selObj >= room().objects.length) selObj = null;
   if (devSel && devSel !== 'start' && !level().device[devSel.layer][devSel.index]) devSel = null;
+  device.sel = devSel;
   localStorage.setItem(DRAFT_KEY, formatData(data));
   worldDirty = true;
   refresh();
@@ -118,20 +140,16 @@ const undo = () => hIdx > 0 && restore(hIdx - 1);
 const redo = () => hIdx < history.length - 1 && restore(hIdx + 1);
 
 async function save() {
-  const text = formatData(data) + '\n';
-  if (!DEV) {
-    download();
-    return;
-  }
+  if (!DEV) return download();
   try {
-    const r = await fetch('/__levels', { method: 'POST', body: text });
+    const r = await fetch('/__levels', { method: 'POST', body: formatData(data) + '\n' });
     if (!r.ok) throw new Error(await r.text());
     savedJSON = snapshot();
-    flash('Saved to src/levels.json');
+    toast('Saved to src/levels.json');
   } catch (e) {
     alert(`Save failed: ${e}`);
   }
-  renderStatus();
+  renderChrome();
 }
 
 function download() {
@@ -152,14 +170,11 @@ function importFile() {
     if (!f) return;
     try {
       const d = JSON.parse(await f.text());
-      if (d?.version !== 1 || !Array.isArray(d.rooms) || d.rooms.length === 0) throw new Error('Not a levels file');
+      if (d?.version !== 1 || !Array.isArray(d.rooms) || d.rooms.length === 0) throw new Error('not a levels file');
       data = d;
-      roomI = 0;
-      levelI = 0;
-      selObj = null;
-      devSel = null;
-      viewport.pose = poseFromDeg(room().entry);
+      goToRoom(0, false);
       commit();
+      toast(`Loaded ${f.name}`);
     } catch (e) {
       alert(`Couldn't load that file: ${e}`);
     }
@@ -167,30 +182,41 @@ function importFile() {
   input.click();
 }
 
-function playtest(fromView: boolean) {
+async function revertToSaved() {
+  if (!confirm('Throw away all unsaved changes and reload src/levels.json?')) return;
+  data = JSON.parse(savedJSON);
+  roomI = Math.min(roomI, data.rooms.length - 1);
+  levelI = Math.min(levelI, room().levels.length - 1);
+  select(null);
+  commit();
+}
+
+function playtest(how: 'view' | 'entry' | 'start') {
   localStorage.setItem(DRAFT_KEY, formatData(data));
   const p = viewport.pose;
-  const deg = (r: number) => Math.round((r * 180) / Math.PI * 100) / 100;
-  let url = `./index.html?draft&room=${roomI + 1}&level=${levelI + 1}`;
-  if (fromView) url += `&pose=${p.x.toFixed(3)},${p.z.toFixed(3)},${deg(p.yaw)},${deg(p.pitch)}`;
+  let url = './index.html?draft';
+  if (how !== 'start') url += `&room=${roomI + 1}&level=${levelI + 1}`;
+  if (how === 'view') url += `&pose=${p.x.toFixed(3)},${p.z.toFixed(3)},${toDeg(p.yaw)},${toDeg(p.pitch)}`;
   window.open(url, 'great-projector-playtest');
 }
 
-let flashTimer = 0;
-function flash(msg: string) {
+let toastTimer = 0;
+function toast(msg: string) {
   const el = $('status');
   el.textContent = msg;
   el.className = 'status ok';
-  clearTimeout(flashTimer);
-  flashTimer = window.setTimeout(renderStatus, 1800);
+  clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(renderChrome, 1800);
 }
 
-// ---------- DOM helpers ----------
+// ======================================================================
+// DOM helpers
+// ======================================================================
 type Kid = Node | string | null | undefined | false;
 function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, unknown> = {}, ...kids: Kid[]): HTMLElementTagNameMap[K] {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(props)) {
-    if (v === undefined) continue;
+    if (v === undefined || v === false) continue;
     if (k === 'class') el.className = String(v);
     else if (k.startsWith('on')) el.addEventListener(k.slice(2), v as EventListener);
     else if (k in el) (el as unknown as Record<string, unknown>)[k] = v;
@@ -200,33 +226,73 @@ function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, 
   return el;
 }
 
-function num(label: string, value: number, set: (v: number) => void, step = 0.05) {
-  return h('label', { class: 'field' }, h('span', {}, label), h('input', {
-    type: 'number',
-    step: String(step),
-    value: String(Math.round(value * 1000) / 1000),
-    onchange: (e: Event) => {
-      const v = parseFloat((e.target as HTMLInputElement).value);
-      if (Number.isFinite(v)) {
-        set(v);
-        commit();
-      }
+function btn(label: Kid, onclick: () => void, opts: { title?: string; cls?: string; disabled?: boolean } = {}) {
+  return h('button', {
+    class: opts.cls,
+    title: opts.title,
+    disabled: opts.disabled,
+    onclick: (e: Event) => {
+      (e.currentTarget as HTMLElement).blur();
+      onclick();
     },
-  }));
+  }, label);
 }
 
-function text(label: string, value: string, set: (v: string) => void, wide = false) {
-  return h('label', { class: wide ? 'field wide' : 'field' }, h('span', {}, label), h('input', {
-    type: 'text',
-    value,
-    onchange: (e: Event) => {
-      set((e.target as HTMLInputElement).value);
+const fmt = (v: number) => String(Math.round(v * 1000) / 1000);
+
+/**
+ * A number field. Typing updates live; the undo step is recorded when you leave the field.
+ * Drag the label sideways to scrub the value.
+ */
+function numField(label: string, get: () => number, set: (v: number) => void, step = 0.05, title?: string) {
+  const input = h('input', { type: 'number', step: String(step), value: fmt(get()) });
+  const apply = (v: number) => {
+    set(v);
+    live();
+  };
+  input.addEventListener('input', () => {
+    const v = parseFloat(input.value);
+    if (Number.isFinite(v)) apply(v);
+  });
+  input.addEventListener('change', () => commit());
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') input.blur();
+  });
+  const lab = h('span', { class: 'scrub', title: title ?? 'Drag left/right to adjust' }, label);
+  lab.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    lab.setPointerCapture(e.pointerId);
+    const x0 = e.clientX;
+    const v0 = get();
+    const move = (ev: PointerEvent) => {
+      const v = Math.round((v0 + Math.round((ev.clientX - x0) / 4) * step) / step) * step;
+      input.value = fmt(v);
+      apply(Math.round(v * 1000) / 1000);
+    };
+    const up = () => {
+      lab.removeEventListener('pointermove', move);
+      lab.removeEventListener('pointerup', up);
       commit();
-    },
-  }));
+    };
+    lab.addEventListener('pointermove', move);
+    lab.addEventListener('pointerup', up);
+  });
+  return h('label', { class: 'field' }, lab, input);
 }
 
-function select<T extends string | number>(label: string, options: [T, string][], value: T, set: (v: T) => void) {
+function textField(label: string, value: string, set: (v: string) => void, placeholder = '') {
+  const input = h('input', { type: 'text', value, placeholder });
+  input.addEventListener('change', () => {
+    set(input.value);
+    commit();
+  });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') input.blur();
+  });
+  return h('label', { class: 'field wide' }, h('span', {}, label), input);
+}
+
+function selectField<T extends string | number>(label: string, options: [T, string][], value: T, set: (v: T) => void) {
   const el = h('select', {
     onchange: (e: Event) => {
       const raw = (e.target as HTMLSelectElement).value;
@@ -235,107 +301,190 @@ function select<T extends string | number>(label: string, options: [T, string][]
         set(opt[0]);
         commit();
       }
+      (e.target as HTMLElement).blur();
     },
   }, ...options.map(([v, l]) => h('option', { value: String(v), selected: v === value }, l)));
-  return h('label', { class: 'field' }, h('span', {}, label), el);
+  return h('label', { class: 'field wide' }, h('span', {}, label), el);
 }
 
-function btn(label: string, onclick: () => void, opts: { title?: string; cls?: string; disabled?: boolean } = {}) {
-  return h('button', { class: opts.cls ?? '', title: opts.title, disabled: opts.disabled, onclick: (e: Event) => { (e.currentTarget as HTMLElement).blur(); onclick(); } }, label);
+/** A row of colour chips. */
+function swatches<T extends string>(label: string, options: [T, string, string][], value: T, set: (v: T) => void) {
+  return h('div', { class: 'field wide' }, h('span', {}, label), h('div', { class: 'swatch-row' },
+    ...options.map(([v, text, cls]) => btn(h('span', {}, h('i', { class: `chip ${cls}` }), text), () => {
+      set(v);
+      commit();
+    }, { cls: v === value ? 'chipbtn on' : 'chipbtn' })),
+  ));
 }
 
-function section(title: string, ...kids: Kid[]) {
-  return h('section', {}, h('h3', {}, title), ...kids);
+// ---------- Popup menus ----------
+interface MenuItem {
+  label: string;
+  action: () => void;
+  hint?: string;
+  danger?: boolean;
+  disabled?: boolean;
 }
-
-function swap<T>(arr: T[], i: number, j: number) {
-  [arr[i], arr[j]] = [arr[j], arr[i]];
+let openMenuEl: HTMLElement | null = null;
+function closeMenu() {
+  openMenuEl?.remove();
+  openMenuEl = null;
 }
+function openMenu(anchor: HTMLElement, items: (MenuItem | '-')[]) {
+  const wasOpenFor = openMenuEl?.dataset.anchor === anchor.id;
+  closeMenu();
+  if (wasOpenFor) return; // clicking the button again closes it
+  const m = h('div', { class: 'menu' }, ...items.map((it) =>
+    it === '-'
+      ? h('hr')
+      : h('button', {
+          class: it.danger ? 'danger' : '',
+          disabled: it.disabled,
+          onclick: () => {
+            closeMenu();
+            it.action();
+          },
+        }, h('span', {}, it.label), it.hint ? h('kbd', {}, it.hint) : null),
+  ));
+  m.dataset.anchor = anchor.id;
+  document.body.append(m);
+  const r = anchor.getBoundingClientRect();
+  const mw = m.offsetWidth;
+  m.style.top = `${r.bottom + 4}px`;
+  m.style.left = `${Math.max(4, Math.min(window.innerWidth - mw - 4, r.left))}px`;
+  openMenuEl = m;
+}
+document.addEventListener('pointerdown', (e) => {
+  if (openMenuEl && !openMenuEl.contains(e.target as Node) && !(e.target as HTMLElement).closest(`#${openMenuEl.dataset.anchor}`)) closeMenu();
+});
 
-// ---------- Room / level / object operations ----------
-function selectRoom(i: number) {
+// ======================================================================
+// Rooms, levels, objects
+// ======================================================================
+function goToRoom(i: number, doRefresh = true) {
   roomI = i;
   levelI = 0;
   selObj = null;
   devSel = null;
+  device.sel = null;
   viewport.pose = poseFromDeg(room().entry);
   worldDirty = true;
+  if (doRefresh) refresh();
+}
+
+function goToLevel(i: number) {
+  if (i < 0 || i >= room().levels.length) return;
+  if (i === levelI) {
+    select(null); // clicking the active tab shows its settings
+    return;
+  }
+  levelI = i;
+  devSel = null;
+  device.sel = null;
   refresh();
 }
 
-function selectLevel(i: number) {
-  levelI = i;
-  devSel = null;
-  refresh(false);
+function stepLevel(d: -1 | 1) {
+  const j = levelI + d;
+  if (j >= 0 && j < room().levels.length) goToLevel(j);
+  else if (d > 0 && roomI + 1 < data.rooms.length) goToRoom(roomI + 1);
+  else if (d < 0 && roomI > 0) {
+    goToRoom(roomI - 1, false);
+    levelI = room().levels.length - 1;
+    refresh();
+  }
 }
+
+const blankLevel = (name: string): LevelDef => ({
+  name,
+  start: [30, 62],
+  device: { solid: [[0, 40, 60, 50]], hazard: [], goal: [[360, 40, 390, 70]] },
+});
 
 function addRoom() {
   const n = data.rooms.length + 1;
-  data.rooms.push({
-    name: `Room ${n}`,
-    size: [8, 8, 4],
-    entry: { x: 0, z: 2, yaw: 0, pitch: 0 },
-    objects: [],
-    levels: [{ name: `${n}-1`, start: [30, 62], device: { solid: [[0, 40, 60, 50]], hazard: [], goal: [[360, 40, 390, 70]] } }],
-  });
-  roomI = data.rooms.length - 1;
-  levelI = 0;
-  selObj = null;
-  viewport.pose = poseFromDeg(room().entry);
+  data.rooms.push({ name: `Room ${n}`, size: [8, 8, 4], entry: { x: 0, z: 2, yaw: 0, pitch: 0 }, objects: [], levels: [blankLevel(`${n}-1`)] });
+  goToRoom(data.rooms.length - 1, false);
   commit();
+}
+
+function duplicateRoom() {
+  const c = JSON.parse(JSON.stringify(room())) as RoomData;
+  c.name += ' copy';
+  data.rooms.splice(roomI + 1, 0, c);
+  goToRoom(roomI + 1, false);
+  commit();
+}
+
+function renameRoom() {
+  const n = prompt('Room name', room().name);
+  if (n !== null && n.trim()) {
+    room().name = n.trim();
+    commit();
+  }
 }
 
 function deleteRoom() {
   if (data.rooms.length <= 1) return alert('The game needs at least one room.');
-  if (!confirm(`Delete "${room().name}" and all its levels?`)) return;
+  if (!confirm(`Delete "${room().name}" and all ${room().levels.length} of its levels?`)) return;
   data.rooms.splice(roomI, 1);
-  selectRoomAfterChange(Math.min(roomI, data.rooms.length - 1));
-}
-
-function selectRoomAfterChange(i: number) {
-  roomI = i;
-  levelI = 0;
-  selObj = null;
-  devSel = null;
-  viewport.pose = poseFromDeg(room().entry);
+  goToRoom(Math.min(roomI, data.rooms.length - 1), false);
   commit();
 }
 
 function moveRoom(d: -1 | 1) {
   const j = roomI + d;
   if (j < 0 || j >= data.rooms.length) return;
-  swap(data.rooms, roomI, j);
+  [data.rooms[roomI], data.rooms[j]] = [data.rooms[j], data.rooms[roomI]];
   roomI = j;
   commit();
 }
 
+const objLevel = (o: ObjData) => ('level' in o ? o.level : undefined);
+function setObjLevel(o: ObjData, l: number | undefined) {
+  if (o.type !== 'nowalk') o.level = l;
+}
+
 function addLevel(copy: boolean) {
   const r = room();
-  const base = level();
-  const l: LevelDef = copy
-    ? (JSON.parse(JSON.stringify(base)) as LevelDef)
-    : { name: '', start: [30, 62], device: { solid: [[0, 40, 60, 50]], hazard: [], goal: [[360, 40, 390, 70]] } };
+  const l: LevelDef = copy ? (JSON.parse(JSON.stringify(level())) as LevelDef) : blankLevel('');
   l.name = `${roomI + 1}-${r.levels.length + 1}`;
-  // Insert after the current level; shift level tags of later objects.
-  const at = levelI + 1;
-  for (const o of r.objects) if ('level' in o && o.level !== undefined && o.level >= at) o.level++;
+  const at = copy ? levelI + 1 : r.levels.length;
+  for (const o of r.objects) {
+    const ol = objLevel(o);
+    if (ol !== undefined && ol >= at) setObjLevel(o, ol + 1);
+  }
   r.levels.splice(at, 0, l);
   levelI = at;
+  selObj = null;
   devSel = null;
+  device.sel = null;
   commit();
+}
+
+function renameLevel() {
+  const n = prompt('Level name', level().name);
+  if (n !== null && n.trim()) {
+    level().name = n.trim();
+    commit();
+  }
 }
 
 function deleteLevel() {
   const r = room();
-  if (r.levels.length <= 1) return alert('A room needs at least one level.');
-  const tagged = r.objects.filter((o) => 'level' in o && o.level === levelI).length;
-  if (!confirm(`Delete level "${level().name}"${tagged ? ` and the ${tagged} object(s) that only exist in it` : ''}?`)) return;
-  r.objects = r.objects.filter((o) => !('level' in o && o.level === levelI));
-  for (const o of r.objects) if ('level' in o && o.level !== undefined && o.level > levelI) o.level--;
+  if (r.levels.length <= 1) return alert('A room needs at least one level. Delete the room instead.');
+  const tagged = r.objects.filter((o) => objLevel(o) === levelI).length;
+  if (!confirm(`Delete level ${level().name}${tagged ? ` and the ${tagged} object(s) that only exist in it` : ''}?`)) return;
+  r.objects = r.objects.filter((o) => objLevel(o) !== levelI);
+  for (const o of r.objects) {
+    const ol = objLevel(o);
+    if (ol !== undefined && ol > levelI) setObjLevel(o, ol - 1);
+  }
   r.levels.splice(levelI, 1);
   levelI = Math.min(levelI, r.levels.length - 1);
   selObj = null;
   devSel = null;
+  device.sel = null;
   commit();
 }
 
@@ -343,11 +492,11 @@ function moveLevel(d: -1 | 1) {
   const r = room();
   const j = levelI + d;
   if (j < 0 || j >= r.levels.length) return;
-  swap(r.levels, levelI, j);
+  [r.levels[levelI], r.levels[j]] = [r.levels[j], r.levels[levelI]];
   for (const o of r.objects) {
-    if (!('level' in o) || o.level === undefined) continue;
-    if (o.level === levelI) o.level = j;
-    else if (o.level === j) o.level = levelI;
+    const ol = objLevel(o);
+    if (ol === levelI) setObjLevel(o, j);
+    else if (ol === j) setObjLevel(o, levelI);
   }
   levelI = j;
   commit();
@@ -357,27 +506,38 @@ function addObject(type: ObjData['type']) {
   room().objects.push(newObject(type, room(), viewport.pose));
   selObj = room().objects.length - 1;
   devSel = null;
+  device.sel = null;
+  setGizmo('translate');
   commit();
 }
 
-function duplicateObject() {
-  if (selObj === null) return;
-  const o = JSON.parse(JSON.stringify(room().objects[selObj])) as ObjData;
-  const b = objBounds(o, room());
-  const free = freeAxes(o);
-  // Nudge the copy sideways along a free axis so it's visible.
-  const a = free.move[0] ? 0 : 2;
-  b.center[a] += 0.25;
-  applyBounds(o, b);
-  room().objects.push(o);
-  selObj = room().objects.length - 1;
-  commit();
+function duplicateSelection() {
+  if (selObj !== null) {
+    const o = JSON.parse(JSON.stringify(room().objects[selObj])) as ObjData;
+    const b = objBounds(o, room());
+    const free = freeAxes(o);
+    const a = free.move[0] ? 0 : 2; // nudge along a free horizontal axis
+    b.center[a] += Math.max(0.2, b.size[a] + 0.1);
+    applyBounds(o, b);
+    room().objects.push(o);
+    selObj = room().objects.length - 1;
+    commit();
+  } else if (devSel && devSel !== 'start') {
+    const rs = level().device[devSel.layer];
+    const r = rs[devSel.index];
+    const w = r[2] - r[0];
+    rs.push([r[0] + w + 5, r[1], r[2] + w + 5, r[3]]);
+    devSel = { layer: devSel.layer, index: rs.length - 1 };
+    device.sel = devSel;
+    commit();
+  }
 }
 
 function deleteSelection() {
   if (devSel && devSel !== 'start') {
     level().device[devSel.layer].splice(devSel.index, 1);
     devSel = null;
+    device.sel = null;
     commit();
   } else if (selObj !== null) {
     room().objects.splice(selObj, 1);
@@ -386,258 +546,320 @@ function deleteSelection() {
   }
 }
 
-// ---------- Rendering panels ----------
-function renderStatus() {
-  const el = $('status');
-  const dirty = snapshot() !== savedJSON;
-  if (DEV) {
-    el.textContent = dirty ? 'Unsaved changes' : 'Saved';
-    el.className = dirty ? 'status dirty' : 'status';
-  } else {
-    el.textContent = dirty ? 'Changed — download to keep' : 'Built-in levels';
-    el.className = dirty ? 'status dirty' : 'status';
-  }
-  ($('btn-undo') as HTMLButtonElement).disabled = hIdx <= 0;
-  ($('btn-redo') as HTMLButtonElement).disabled = hIdx >= history.length - 1;
-}
+// ======================================================================
+// Rendering: top bar, toolbars
+// ======================================================================
+function renderChrome() {
+  // Room picker
+  const rs = $<HTMLSelectElement>('room-select');
+  rs.replaceChildren(...data.rooms.map((r, i) => h('option', { value: String(i), selected: i === roomI }, `${i + 1}. ${r.name}`)));
 
-function renderLeft() {
-  const r = room();
-  const left = $('left-body');
-  left.replaceChildren(
-    section(
-      'Rooms',
-      h('ul', { class: 'list' }, ...data.rooms.map((rm, i) =>
-        h('li', { class: i === roomI ? 'sel' : '', onclick: () => selectRoom(i) }, `${i + 1}. ${rm.name}`),
-      )),
-      h('div', { class: 'row' },
-        btn('+ New', addRoom),
-        btn('Duplicate', () => {
-          const c = JSON.parse(JSON.stringify(r)) as RoomData;
-          c.name += ' copy';
-          data.rooms.splice(roomI + 1, 0, c);
-          selectRoomAfterChange(roomI + 1);
-        }),
-        btn('↑', () => moveRoom(-1), { title: 'Move up' }),
-        btn('↓', () => moveRoom(1), { title: 'Move down' }),
-        btn('Delete', deleteRoom, { cls: 'danger' }),
-      ),
+  // Level tabs
+  const tabs = $('level-tabs');
+  tabs.replaceChildren(
+    h('span', { class: 'tb-label' }, 'Level'),
+    ...room().levels.map((l, i) =>
+      btn(l.name || `#${i + 1}`, () => goToLevel(i), {
+        cls: `tab ${i === levelI ? 'on' : ''}`,
+        title: i === levelI ? 'Show this level’s settings' : `Edit level ${l.name}`,
+      }),
     ),
-    section(
-      `Room: ${r.name}`,
-      h('div', { class: 'grid' },
-        text('Name', r.name, (v) => (r.name = v), true),
-        num('Width (x)', r.size[0], (v) => (r.size[0] = Math.max(1, v)), 0.5),
-        num('Depth (z)', r.size[1], (v) => (r.size[1] = Math.max(1, v)), 0.5),
-        num('Height', r.size[2], (v) => (r.size[2] = Math.max(2, v)), 0.5),
-      ),
-      h('div', { class: 'sub' }, 'Entry view (where you start in this room)'),
-      h('div', { class: 'grid' },
-        num('x', r.entry.x, (v) => (r.entry.x = v)),
-        num('z', r.entry.z, (v) => (r.entry.z = v)),
-        num('yaw°', r.entry.yaw, (v) => (r.entry.yaw = v), 1),
-        num('pitch°', r.entry.pitch, (v) => (r.entry.pitch = v), 1),
-      ),
-      h('div', { class: 'row' },
-        btn('Set to current view', () => {
-          const p = viewport.pose;
-          const deg = (x: number) => Math.round((x * 180) / Math.PI * 100) / 100;
-          r.entry = { x: Math.round(p.x * 1000) / 1000, z: Math.round(p.z * 1000) / 1000, yaw: deg(p.yaw), pitch: deg(p.pitch) };
-          commit();
-        }),
-        btn('Go to entry view', () => {
-          viewport.pose = poseFromDeg(r.entry);
-        }),
-      ),
-    ),
-    section(
-      'Levels in this room',
-      h('ul', { class: 'list' }, ...r.levels.map((l, i) =>
-        h('li', { class: i === levelI ? 'sel' : '', onclick: () => selectLevel(i) }, `${l.name || '(unnamed)'}`),
-      )),
-      h('div', { class: 'row' },
-        btn('+ New', () => addLevel(false)),
-        btn('Duplicate', () => addLevel(true)),
-        btn('↑', () => moveLevel(-1), { title: 'Move earlier' }),
-        btn('↓', () => moveLevel(1), { title: 'Move later' }),
-        btn('Delete', deleteLevel, { cls: 'danger' }),
-      ),
-      h('div', { class: 'grid' },
-        text('Name', level().name, (v) => (level().name = v), true),
-        text('Hint', level().hint ?? '', (v) => (level().hint = v || undefined), true),
-      ),
-    ),
-    section(
-      'Objects in this room',
-      h('div', { class: 'row' },
-        btn('+ Box', () => addObject('box')),
-        btn('+ Paint', () => addObject('paint'), { title: 'Flat paint on the wall you are facing' }),
-        btn('+ Glass', () => addObject('glass')),
-        btn('+ No-walk', () => addObject('nowalk'), { title: 'Raised floor area the player cannot walk onto' }),
-      ),
-      h('ul', { class: 'list objects' }, ...r.objects.map((o, i) => {
-        const lv = 'level' in o ? o.level : undefined;
-        const hidden = lv !== undefined && lv !== levelI;
-        const tag = lv !== undefined ? ` · only ${r.levels[lv]?.name ?? '?'}` : '';
-        return h('li', {
-          class: `${i === selObj ? 'sel' : ''} ${hidden ? 'dim' : ''}`,
-          onclick: () => { selObj = i; devSel = null; refresh(false); },
-        }, h('i', { class: `swatch ${'color' in o ? o.color : 'nowalk'}` }), `${describe(o)}${tag}`);
-      })),
-    ),
+    btn('+', () => addLevel(false), { cls: 'tab add', title: 'Add a level to this room' }),
+    h('button', { id: 'level-menu', class: 'icon', title: 'Level actions', onclick: () => openLevelMenu() }, '⋯'),
   );
+
+  // Save state
+  const dirty = isDirty();
+  const status = $('status');
+  if (DEV) {
+    status.textContent = dirty ? '● Unsaved' : 'Saved';
+    status.className = dirty ? 'status dirty' : 'status';
+    $<HTMLButtonElement>('btn-save').disabled = !dirty;
+  } else {
+    status.textContent = dirty ? '● Changed (download to keep)' : '';
+    status.className = dirty ? 'status dirty' : 'status';
+  }
+  $<HTMLButtonElement>('btn-undo').disabled = hIdx <= 0;
+  $<HTMLButtonElement>('btn-redo').disabled = hIdx >= history.length - 1;
+
+  // Gizmo tools only make sense with an object selected
+  $('gizmo-tools').classList.toggle('hidden', selObj === null);
+
+  // Device tools
+  const tools: [Tool, string, string][] = [['select', 'Select', ''], ['solid', 'Solid', 'black'], ['hazard', 'Hazard', 'red'], ['goal', 'Goal', 'purple']];
+  $('dev-tools').replaceChildren(...tools.map(([t, l, chip]) =>
+    btn(h('span', {}, chip ? h('i', { class: `chip ${chip}` }) : null, t === 'select' ? l : `+ ${l}`), () => {
+      device.tool = t;
+      renderChrome();
+    }, { cls: device.tool === t ? 'on' : '', title: t === 'select' ? 'Select, move and resize' : `Drag on the screen to draw a ${l.toLowerCase()} shape fixed to the device` }),
+  ));
+  $('dev-canvas').classList.toggle('drawing', device.tool !== 'select');
+  renderHint();
 }
 
-function renderProps() {
-  const el = $('props');
+function renderHint() {
+  const parts =
+    viewport.mode === 'player'
+      ? ['Drag to look', 'WASD to walk', 'Click to select']
+      : ['Drag to orbit', 'Scroll to zoom', 'Double-click the floor to stand there'];
+  if (selObj !== null) parts.push('G move · R resize · Del delete');
+  $('vp-hint').textContent = parts.join(' · ');
+}
+
+function openLevelMenu() {
+  const r = room();
+  openMenu($('level-menu'), [
+    { label: 'Rename level…', action: renameLevel },
+    { label: 'Duplicate level', action: () => addLevel(true), hint: 'device shapes + start' },
+    { label: 'Move earlier', action: () => moveLevel(-1), disabled: levelI === 0 },
+    { label: 'Move later', action: () => moveLevel(1), disabled: levelI === r.levels.length - 1 },
+    '-',
+    { label: 'Delete level', action: deleteLevel, danger: true, disabled: r.levels.length <= 1 },
+  ]);
+}
+
+// ======================================================================
+// Rendering: inspector
+// ======================================================================
+function section(title: Kid, actions: Kid[], ...kids: Kid[]) {
+  return h('section', {}, h('div', { class: 'panel-head' }, h('h3', {}, title), h('div', { class: 'actions' }, ...actions)), ...kids);
+}
+
+function currentInspectorKey() {
+  return JSON.stringify([roomI, levelI, selObj, devSel, selObj !== null ? room().objects[selObj]?.type : null]);
+}
+
+/** Rebuild the inspector, unless the user is typing in it (so their cursor isn't lost). */
+function renderInspector(valuesChangedElsewhere = false) {
+  const el = $('inspector');
+  const key = currentInspectorKey();
+  const focused = el.contains(document.activeElement);
+  if (focused && key === inspectorKey && !valuesChangedElsewhere) return;
+  inspectorKey = key;
+  el.replaceChildren(...buildInspector());
+}
+
+function buildInspector(): Node[] {
+  const closeBtn = btn('✕', () => select(null), { cls: 'icon ghost', title: 'Deselect (Esc)' });
+
+  // ---- Start point
   if (devSel === 'start') {
     const l = level();
-    el.replaceChildren(section('Start point',
+    return [section('Start point', [closeBtn],
       h('div', { class: 'grid' },
-        num('x', l.start[0], (v) => (l.start[0] = v), 1),
-        num('y', l.start[1], (v) => (l.start[1] = v), 1),
+        numField('x', () => l.start[0], (v) => (l.start[0] = v), 1),
+        numField('y', () => l.start[1], (v) => (l.start[1] = v), 1),
       ),
-      h('p', { class: 'help' }, 'Where the character appears on the device screen. Drag the orange marker to move it.'),
-    ));
-    return;
+      h('p', { class: 'help' }, 'Where the character appears on the device screen (0–400 × 0–300).'),
+    )];
   }
+
+  // ---- Device shape
   if (devSel) {
     const l = level();
     const { layer, index } = devSel;
     const rc = l.device[layer][index];
-    if (!rc) return el.replaceChildren();
-    const set = (k: number) => (v: number) => (rc[k] = v);
-    el.replaceChildren(section('Device shape',
-      select<Layer>('Kind', [['solid', 'Solid (black)'], ['hazard', 'Hazard (red)'], ['goal', 'Goal (purple)']], layer, (v) => {
+    if (!rc) return [];
+    const setK = (k: number) => (v: number) => (rc[k] = v);
+    return [section('Device shape', [
+        btn('Duplicate', duplicateSelection, { title: 'Ctrl+D' }),
+        btn('Delete', deleteSelection, { cls: 'danger', title: 'Delete' }),
+        closeBtn,
+      ],
+      swatches<Layer>('Kind', [['solid', 'Solid', 'black'], ['hazard', 'Hazard', 'red'], ['goal', 'Goal', 'purple']], layer, (v) => {
+        if (v === layer) return;
         l.device[layer].splice(index, 1);
         l.device[v].push(rc as Rect);
         devSel = { layer: v, index: l.device[v].length - 1 };
+        device.sel = devSel;
       }),
-      h('div', { class: 'grid' }, num('x0', rc[0], set(0), 1), num('y0', rc[1], set(1), 1), num('x1', rc[2], set(2), 1), num('y1', rc[3], set(3), 1)),
-      h('div', { class: 'row' }, btn('Delete', deleteSelection, { cls: 'danger' })),
-      h('p', { class: 'help' }, 'Device shapes are drawn on the device screen itself: they never move with the view.'),
-    ));
-    return;
+      h('div', { class: 'grid' },
+        numField('left', () => rc[0], setK(0), 1), numField('right', () => rc[2], setK(2), 1),
+        numField('bottom', () => rc[1], setK(1), 1), numField('top', () => rc[3], setK(3), 1),
+      ),
+      h('p', { class: 'help' }, 'Drawn on the device screen itself, so it never moves with the view.'),
+    )];
   }
-  if (selObj === null) {
-    el.replaceChildren(section('Properties', h('p', { class: 'help' }, 'Click an object in the 3D view (or the list), or a shape on the device, to edit it.')));
-    return;
+
+  // ---- Object
+  if (selObj !== null && room().objects[selObj]) {
+    return [objectInspector(room().objects[selObj], closeBtn)];
   }
-  const o = room().objects[selObj];
-  if (!o) return el.replaceChildren();
+
+  // ---- Nothing selected: level + room settings
   const r = room();
-  const levelOpts: [number, string][] = [[-1, 'All levels'], ...r.levels.map((l, i) => [i, `Only in ${l.name}`] as [number, string])];
-  const levelField = 'level' in o || o.type !== 'nowalk'
-    ? select<number>('Exists in', levelOpts, (o as { level?: number }).level ?? -1, (v) => {
-        (o as { level?: number }).level = v < 0 ? undefined : v;
-      })
-    : null;
-  const paintColors: ['white' | 'black' | 'red' | 'purple', string][] = [['black', 'Black (solid)'], ['red', 'Red (hazard)'], ['purple', 'Purple (goal)'], ['white', 'White (blocks view only)']];
-  let fields: Kid[] = [];
-  const n = (label: string, key: string, step = 0.05) =>
-    num(label, (o as unknown as Record<string, number>)[key], (v) => ((o as unknown as Record<string, number>)[key] = v), step);
+  const l = level();
+  const levelSection = section(`Level ${l.name}`, [],
+    h('div', { class: 'grid' },
+      textField('Name', l.name, (v) => (l.name = v.trim() || l.name)),
+      textField('Hint (shown when the level starts)', l.hint ?? '', (v) => (l.hint = v.trim() || undefined), 'optional'),
+    ),
+    h('p', { class: 'help' }, 'Draw device shapes and move the start on the device screen above. Click things in the 3D view to edit them.'),
+  );
+  const entry = r.entry;
+  const setEntry = (k: 'x' | 'z' | 'yaw' | 'pitch') => (v: number) => {
+    entry[k] = v;
+    viewport.pose = poseFromDeg(entry);
+  };
+  const roomSection = section(`Room · ${r.name}`, [],
+    h('div', { class: 'grid' },
+      textField('Name', r.name, (v) => (r.name = v.trim() || r.name)),
+      h('div', { class: 'grid3 wide' },
+        numField('width', () => r.size[0], (v) => (r.size[0] = Math.max(1, v)), 0.5),
+        numField('depth', () => r.size[1], (v) => (r.size[1] = Math.max(1, v)), 0.5),
+        numField('height', () => r.size[2], (v) => (r.size[2] = Math.max(2, v)), 0.5),
+      ),
+    ),
+    h('div', { class: 'sub' }, 'Entry view — where you stand when you enter this room'),
+    h('div', { class: 'grid4' },
+      numField('x', () => entry.x, setEntry('x')),
+      numField('z', () => entry.z, setEntry('z')),
+      numField('turn°', () => entry.yaw, setEntry('yaw'), 1, 'Yaw: 0° faces −z, 90° faces −x'),
+      numField('tilt°', () => entry.pitch, setEntry('pitch'), 1, 'Pitch: positive looks up'),
+    ),
+    h('div', { class: 'row' },
+      btn('Use my current view', () => {
+        const p = viewport.pose;
+        r.entry = { x: r3(p.x), z: r3(p.z), yaw: toDeg(p.yaw), pitch: toDeg(p.pitch) };
+        commit();
+        toast('Entry view set');
+      }),
+      btn('Go to entry view', () => (viewport.pose = poseFromDeg(r.entry))),
+    ),
+  );
+  return [levelSection, roomSection];
+}
+
+function objectInspector(o: ObjData, closeBtn: HTMLElement): HTMLElement {
+  const r = room();
+  const rec = o as unknown as Record<string, number>;
+  const n = (label: string, key: string, step = 0.05) => numField(label, () => rec[key], (v) => (rec[key] = v), step);
+  const levelField =
+    o.type === 'nowalk'
+      ? null
+      : selectField<number>('Exists in', [[-1, 'Every level in this room'], ...r.levels.map((l, i) => [i, `Only level ${l.name}`] as [number, string])], o.level ?? -1, (v) =>
+          setObjLevel(o, v < 0 ? undefined : v),
+        );
+  const paintChips: ['black' | 'red' | 'purple' | 'white', string, string][] = [
+    ['black', 'Solid', 'black'],
+    ['red', 'Hazard', 'red'],
+    ['purple', 'Goal', 'purple'],
+    ['white', 'Blocker', 'white'],
+  ];
+  let body: Kid[] = [];
   switch (o.type) {
     case 'box':
-      fields = [
-        select('Colour', paintColors, o.color, (v) => (o.color = v)),
+      body = [
+        swatches('Colour', paintChips, o.color, (v) => (o.color = v)),
         levelField,
-        h('div', { class: 'grid' }, n('x', 'x'), n('y', 'y'), n('z', 'z'), n('size x', 'sx'), n('size y', 'sy'), n('size z', 'sz')),
+        h('div', { class: 'sub' }, 'Position (bottom corner) and size, in metres'),
+        h('div', { class: 'grid3' }, n('x', 'x'), n('y', 'y'), n('z', 'z'), n('width', 'sx'), n('height', 'sy'), n('depth', 'sz')),
       ];
       break;
-    case 'paint':
-      fields = [
-        select('Colour', paintColors, o.color, (v) => (o.color = v)),
-        select('Wall', [['north', 'North (−z)'], ['south', 'South (+z)'], ['west', 'West (−x)'], ['east', 'East (+x)']], o.wall, (v) => (o.wall = v)),
+    case 'paint': {
+      const along = o.wall === 'north' || o.wall === 'south' ? 'x' : 'z';
+      body = [
+        swatches('Colour', paintChips, o.color, (v) => (o.color = v)),
+        selectField('Wall', [['north', 'North wall (−z)'], ['south', 'South wall (+z)'], ['west', 'West wall (−x)'], ['east', 'East wall (+x)']], o.wall, (v) => (o.wall = v)),
         levelField,
-        h('div', { class: 'grid' },
-          n(o.wall === 'north' || o.wall === 'south' ? 'x from' : 'z from', 'a0'),
-          n(o.wall === 'north' || o.wall === 'south' ? 'x to' : 'z to', 'a1'),
-          n('y from', 'y0'), n('y to', 'y1'),
-          num('layer', o.layer ?? 1, (v) => (o.layer = Math.max(1, Math.round(v))), 1),
-        ),
-        h('p', { class: 'help' }, 'Paint on a higher layer covers paint below it.'),
+        h('div', { class: 'grid' }, n(`${along} from`, 'a0'), n(`${along} to`, 'a1'), n('bottom', 'y0'), n('top', 'y1')),
+        h('div', { class: 'grid' }, numField('layer', () => o.layer ?? 1, (v) => (o.layer = Math.max(1, Math.round(v))), 1, 'Paint on a higher layer covers paint below it')),
       ];
       break;
-    case 'glass':
-      fields = [
-        select('Colour', [['red', 'Red'], ['blue', 'Blue'], ['yellow', 'Yellow']], o.color, (v) => (o.color = v)),
-        select('Plane', [['z', 'Faces along z'], ['x', 'Faces along x']], o.facing, (v) => (o.facing = v)),
+    }
+    case 'glass': {
+      const along = o.facing === 'z' ? 'x' : 'z';
+      body = [
+        swatches('Colour', [['red', 'Red', 'red'], ['blue', 'Blue', 'blue'], ['yellow', 'Yellow', 'yellow']], o.color, (v) => (o.color = v)),
+        selectField('Orientation', [['z', 'Spans x (faces north/south)'], ['x', 'Spans z (faces east/west)']], o.facing, (v) => {
+          if (v === o.facing) return;
+          const b = objBounds(o, r);
+          o.facing = v;
+          // keep it centred where it was
+          const [cx, cy, cz] = b.center;
+          const w = Math.abs(o.a1 - o.a0);
+          o.at = r3(v === 'z' ? cz : cx);
+          const c = v === 'z' ? cx : cz;
+          o.a0 = r3(c - w / 2);
+          o.a1 = r3(c + w / 2);
+          void cy;
+        }),
         levelField,
-        h('div', { class: 'grid' },
-          n(o.facing === 'z' ? 'z (plane)' : 'x (plane)', 'at'),
-          n(o.facing === 'z' ? 'x from' : 'z from', 'a0'),
-          n(o.facing === 'z' ? 'x to' : 'z to', 'a1'),
-          n('y from', 'y0'), n('y to', 'y1'),
-        ),
+        h('div', { class: 'grid' }, n(`${o.facing} (plane)`, 'at'), h('span'), n(`${along} from`, 'a0'), n(`${along} to`, 'a1'), n('bottom', 'y0'), n('top', 'y1')),
+        h('p', { class: 'help' }, 'Glass tints what’s behind it: red = hazard, red + blue = goal, red + blue + yellow = solid.'),
       ];
       break;
+    }
     case 'nowalk':
-      fields = [
-        h('div', { class: 'grid' }, n('x from', 'x0'), n('z from', 'z0'), n('x to', 'x1'), n('z to', 'z1')),
+      body = [
+        h('div', { class: 'grid' }, n('x from', 'x0'), n('x to', 'x1'), n('z from', 'z0'), n('z to', 'z1')),
         h('p', { class: 'help' }, 'A slightly raised floor area the player can’t walk onto.'),
       ];
       break;
   }
-  el.replaceChildren(section(`Object #${selObj + 1}: ${describe(o)}`,
-    ...fields,
-    h('div', { class: 'row' },
-      btn('Duplicate (Ctrl+D)', duplicateObject),
-      btn('Delete', deleteSelection, { cls: 'danger' }),
-    ),
-  ));
-}
-
-function renderDeviceToolbar() {
-  const tb = $('dev-tools');
-  const tools: [Tool, string][] = [['select', 'Select'], ['solid', '+ Solid'], ['hazard', '+ Hazard'], ['goal', '+ Goal']];
-  tb.replaceChildren(
-    ...tools.map(([t, l]) => btn(l, () => { device.tool = t; renderDeviceToolbar(); }, { cls: `${device.tool === t ? 'on' : ''} tool-${t}` })),
+  const title = { box: 'Box', paint: 'Paint', glass: 'Glass pane', nowalk: 'No-walk zone' }[o.type];
+  return section(title, [
+      btn('Duplicate', duplicateSelection, { title: 'Ctrl+D' }),
+      btn('Delete', deleteSelection, { cls: 'danger', title: 'Delete' }),
+      closeBtn,
+    ],
+    ...body,
   );
-  $('dev-title').textContent = `Device layer · ${level().name}`;
 }
 
-function renderStartStatus(chk: StartCheck | null) {
+function renderObjectList() {
+  const r = room();
+  const det = $<HTMLDetailsElement>('object-list');
+  det.querySelector('summary')!.textContent = `All objects in this room (${r.objects.length})`;
+  det.querySelector('ul')!.replaceChildren(...r.objects.map((o, i) => {
+    const lv = objLevel(o);
+    const other = lv !== undefined && lv !== levelI;
+    const chip = o.type === 'nowalk' ? 'nowalk' : o.type === 'glass' ? `${o.color} glass` : o.color;
+    return h('li', {
+      class: `${i === selObj ? 'sel' : ''} ${other ? 'dim' : ''}`,
+      onclick: () => select({ obj: i }),
+      onpointerenter: () => viewport.setListHover(i),
+      onpointerleave: () => viewport.setListHover(null),
+    },
+      h('i', { class: `chip ${chip}` }),
+      h('span', {}, describe(o)),
+      lv !== undefined ? h('em', {}, `only ${r.levels[lv]?.name ?? '?'}`) : null,
+    );
+  }));
+}
+
+function renderStartStatus(chk: StartCheck) {
   const el = $('dev-status');
-  if (!chk) return;
   if (chk.ok) {
-    el.textContent = chk.win ? 'Start OK — and it’s already touching the goal.' : 'Start OK from this view.';
+    el.textContent = chk.win ? '✓ Start OK (already touching the goal)' : '✓ Start OK from this view';
     el.className = 'dev-status ok';
   } else {
-    el.textContent = `Start refused from this view: ${chk.reason}`;
+    el.textContent = `✗ ${chk.reason} The game would refuse to focus here.`;
     el.className = 'dev-status bad';
   }
 }
 
-// ---------- Refresh ----------
+// ======================================================================
+// Refresh & preview
+// ======================================================================
 function rebuildWorld() {
   world = buildWorld(room());
   viewport.setWorld(world, levelI);
   worldDirty = false;
 }
 
-function syncSelection() {
-  if (selObj !== null && room().objects[selObj]) {
-    const o = room().objects[selObj];
-    viewport.setSelection(objBounds(o, room()), freeAxes(o));
-  } else {
-    viewport.setSelection(null);
-  }
-}
-
-function refresh(_full = true) {
+function refresh() {
   if (worldDirty || !world) rebuildWorld();
   viewport.setLevel(levelI);
   device.level = level();
   device.sel = devSel;
   version++;
   syncSelection();
-  renderLeft();
-  renderProps();
-  renderDeviceToolbar();
-  renderStatus();
+  renderChrome();
+  renderInspector();
+  renderObjectList();
 }
 
-let lastPreview: { proj: Projection; check: StartCheck } | null = null;
 function updatePreview() {
   if (!world) return;
   const p = viewport.pose;
@@ -647,7 +869,6 @@ function updatePreview() {
   const l = level();
   const proj = project(world, p, levelI, deviceLayer(l.device));
   const check = checkStart(l.start[0], l.start[1], proj);
-  lastPreview = { proj, check };
   device.proj = proj;
   device.check = check;
   renderStartStatus(check);
@@ -655,13 +876,13 @@ function updatePreview() {
 
 function renderPose() {
   const p = viewport.pose;
-  const deg = (r: number) => ((r * 180) / Math.PI).toFixed(1);
-  $('vp-pose').textContent = `x ${p.x.toFixed(2)}  z ${p.z.toFixed(2)}  yaw ${deg(p.yaw)}°  pitch ${deg(p.pitch)}°`;
+  $('vp-pose').textContent = `x ${p.x.toFixed(2)}  z ${p.z.toFixed(2)}  turn ${toDeg(p.yaw).toFixed(1)}°  tilt ${toDeg(p.pitch).toFixed(1)}°`;
 }
 
-// ---------- Toolbar & shortcuts ----------
+// ======================================================================
+// Toolbar wiring & shortcuts
+// ======================================================================
 function setGizmo(m: 'translate' | 'scale') {
-  gizmoMode = m;
   viewport.setGizmoMode(m);
   $('btn-move').classList.toggle('on', m === 'translate');
   $('btn-size').classList.toggle('on', m === 'scale');
@@ -671,28 +892,69 @@ function setView(m: 'player' | 'orbit') {
   viewport.setMode(m, room().size[2]);
   $('btn-eye').classList.toggle('on', m === 'player');
   $('btn-orbit').classList.toggle('on', m === 'orbit');
+  renderHint();
 }
 function setSnap(on: boolean) {
-  snap = on;
   viewport.setSnap(on);
   device.snap = on;
-  ($('chk-snap') as HTMLInputElement).checked = on;
+  $<HTMLInputElement>('chk-snap').checked = on;
+}
+function toggleHelp(show?: boolean) {
+  const el = $('help');
+  el.hidden = !(show ?? el.hidden);
 }
 
-$('btn-save').onclick = save;
+$<HTMLSelectElement>('room-select').onchange = (e) => {
+  goToRoom(Number((e.target as HTMLSelectElement).value));
+  (e.target as HTMLElement).blur();
+};
+$('room-menu').onclick = () =>
+  openMenu($('room-menu'), [
+    { label: 'New room', action: addRoom },
+    { label: 'Duplicate room', action: duplicateRoom },
+    { label: 'Rename room…', action: renameRoom },
+    { label: 'Room settings', action: () => select(null), hint: 'size, entry view' },
+    { label: 'Move earlier', action: () => moveRoom(-1), disabled: roomI === 0 },
+    { label: 'Move later', action: () => moveRoom(1), disabled: roomI === data.rooms.length - 1 },
+    '-',
+    { label: 'Delete room', action: deleteRoom, danger: true, disabled: data.rooms.length <= 1 },
+  ]);
 $('btn-save').textContent = DEV ? 'Save' : 'Download';
 $('btn-save').title = DEV ? 'Write src/levels.json (Ctrl+S)' : 'Download levels.json (Ctrl+S)';
-$('btn-download').onclick = download;
-$('btn-import').onclick = importFile;
+$('btn-save').onclick = save;
+$('file-menu').onclick = () =>
+  openMenu($('file-menu'), [
+    { label: 'Download levels.json', action: download },
+    { label: 'Load levels.json…', action: importFile },
+    ...(DEV ? (['-', { label: 'Revert to saved file', action: revertToSaved, danger: true, disabled: !isDirty() }] as (MenuItem | '-')[]) : []),
+  ]);
 $('btn-undo').onclick = undo;
 $('btn-redo').onclick = redo;
+$('btn-play').onclick = () => playtest('view');
+$('play-menu').onclick = () =>
+  openMenu($('play-menu'), [
+    { label: 'Play this level from my view', action: () => playtest('view'), hint: 'P' },
+    { label: 'Play this level from the room entry', action: () => playtest('entry') },
+    { label: 'Play the whole game from the start', action: () => playtest('start') },
+  ]);
+$('btn-help').onclick = () => toggleHelp();
+$('help-close').onclick = () => toggleHelp(false);
+$('help').onclick = (e) => {
+  if (e.target === $('help')) toggleHelp(false);
+};
 $('btn-eye').onclick = () => setView('player');
 $('btn-orbit').onclick = () => setView('orbit');
 $('btn-move').onclick = () => setGizmo('translate');
 $('btn-size').onclick = () => setGizmo('scale');
-$('btn-play-view').onclick = () => playtest(true);
-$('btn-play-entry').onclick = () => playtest(false);
-($('chk-snap') as HTMLInputElement).onchange = (e) => setSnap((e.target as HTMLInputElement).checked);
+$<HTMLInputElement>('chk-snap').onchange = (e) => setSnap((e.target as HTMLInputElement).checked);
+$('btn-add').onclick = () =>
+  openMenu($('btn-add'), [
+    { label: 'Box', action: () => addObject('box'), hint: 'on the floor ahead' },
+    { label: 'Paint', action: () => addObject('paint'), hint: 'on the wall you face' },
+    { label: 'Glass pane', action: () => addObject('glass'), hint: 'tints what’s behind' },
+    { label: 'No-walk zone', action: () => addObject('nowalk'), hint: 'blocks walking' },
+  ]);
+$('object-list').addEventListener('pointerleave', () => viewport.setListHover(null));
 
 window.addEventListener('keydown', (e) => {
   const mod = e.ctrlKey || e.metaKey;
@@ -701,37 +963,50 @@ window.addEventListener('keydown', (e) => {
     save();
     return;
   }
+  if (e.code === 'Escape') {
+    if (openMenuEl) closeMenu();
+    else if (!$('help').hidden) toggleHelp(false);
+    else if (isTyping()) (document.activeElement as HTMLElement).blur();
+    else if (device.tool !== 'select') {
+      device.tool = 'select';
+      renderChrome();
+    } else select(null);
+    return;
+  }
   if (isTyping()) return;
   if (mod && e.code === 'KeyZ') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
   if (mod && e.code === 'KeyY') { e.preventDefault(); redo(); return; }
-  if (mod && e.code === 'KeyD') { e.preventDefault(); duplicateObject(); return; }
-  if (mod) return;
+  if (mod && e.code === 'KeyD') { e.preventDefault(); duplicateSelection(); return; }
+  if (mod || e.altKey) return;
   if (e.code === 'Delete' || e.code === 'Backspace') { e.preventDefault(); deleteSelection(); }
-  else if (e.code === 'Escape') { selObj = null; devSel = null; device.sel = null; device.tool = 'select'; refresh(false); }
   else if (e.code === 'KeyG') setGizmo('translate');
   else if (e.code === 'KeyR') setGizmo('scale');
   else if (e.code === 'KeyV') setView(viewport.mode === 'player' ? 'orbit' : 'player');
+  else if (e.code === 'KeyP') playtest('view');
+  else if (e.code === 'BracketLeft') stepLevel(-1);
+  else if (e.code === 'BracketRight') stepLevel(1);
+  else if (e.key === '?') toggleHelp();
 });
 
 window.addEventListener('beforeunload', (e) => {
-  if (DEV && snapshot() !== savedJSON) e.preventDefault();
+  if (DEV && isDirty()) e.preventDefault();
 });
+new ResizeObserver(() => viewport.resize()).observe($('viewport'));
 
-// ---------- Boot ----------
+// ======================================================================
+// Boot
+// ======================================================================
 async function load() {
   let fileData: GameData;
-  if (DEV) {
-    fileData = await (await fetch('/__levels')).json();
-  } else {
-    fileData = (await import('../levels.json')).default as unknown as GameData;
-  }
+  if (DEV) fileData = await (await fetch('/__levels')).json();
+  else fileData = (await import('../levels.json')).default as unknown as GameData;
   savedJSON = JSON.stringify(fileData);
   data = fileData;
   const draft = localStorage.getItem(DRAFT_KEY);
   if (draft) {
     try {
       const d = JSON.parse(draft) as GameData;
-      if (d?.version === 1 && JSON.stringify(d) !== savedJSON && confirm('Restore your unsaved level-editor changes from last time?')) data = d;
+      if (d?.version === 1 && JSON.stringify(d) !== savedJSON && confirm('You have unsaved level-editor changes from last time. Restore them?')) data = d;
     } catch {
       /* ignore a broken draft */
     }
@@ -744,9 +1019,11 @@ async function load() {
   setGizmo('translate');
   setView('player');
   refresh();
+  if (!localStorage.getItem('great-projector-editor-seen-help')) {
+    localStorage.setItem('great-projector-editor-seen-help', '1');
+    toggleHelp(true);
+  }
 }
-
-new ResizeObserver(() => viewport.resize()).observe($('viewport'));
 
 let last = performance.now();
 function loop(now: number) {
@@ -763,6 +1040,6 @@ function loop(now: number) {
 }
 
 load().then(() => requestAnimationFrame(loop));
-void lastPreview;
-void gizmoMode;
-void snap;
+
+// Handy for debugging from the browser console in dev.
+if (DEV) (window as unknown as Record<string, unknown>).__editor = { viewport, get data() { return data; } };
