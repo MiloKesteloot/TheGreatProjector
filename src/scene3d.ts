@@ -44,15 +44,13 @@ export function buildWorldMeshes(world: World): WorldMeshes {
         side: THREE.DoubleSide,
       });
     } else if (s.paint === 'white') {
+      // Pushed back a hair so the outline lines on its edges never flicker against it.
       const v = s.shade ?? 1;
-      mat = new THREE.MeshBasicMaterial({ color: new THREE.Color(v, v, v) });
+      mat = new THREE.MeshBasicMaterial({ color: new THREE.Color(v, v, v), polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
     } else {
-      mat = new THREE.MeshBasicMaterial({
-        color: PAINT_COLORS[s.paint!],
-        polygonOffset: true,
-        polygonOffsetFactor: -1,
-        polygonOffsetUnits: -2,
-      });
+      // Paint already sits a few millimetres off its wall, so it needs no depth bias (a slope-scaled
+      // bias made it poke through nearby objects at grazing angles).
+      mat = new THREE.MeshBasicMaterial({ color: PAINT_COLORS[s.paint!] });
     }
     const mesh = new THREE.Mesh(g, mat);
     mesh.userData.src = s.src;

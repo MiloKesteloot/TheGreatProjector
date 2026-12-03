@@ -30,7 +30,7 @@ export class Viewport {
   renderer: THREE.WebGLRenderer;
   scene = new THREE.Scene();
   playerCam = new THREE.PerspectiveCamera(VIEW_VFOV, 1, 0.03, 200);
-  orbitCam = new THREE.PerspectiveCamera(55, 1, 0.05, 500);
+  orbitCam = new THREE.PerspectiveCamera(55, 1, 0.1, 200);
   mode: ViewMode = 'player';
   pose: Pose = { x: 0, z: 0, yaw: 0, pitch: 0 };
   private orbit: OrbitControls;
