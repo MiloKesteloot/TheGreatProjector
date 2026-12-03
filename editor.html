@@ -44,8 +44,12 @@
           </div>
           <div class="group seg" id="gizmo-tools">
             <button id="btn-move" title="Move the selection (G)">Move</button>
-            <button id="btn-size" title="Resize the selection (R)">Resize</button>
-            <label class="check" title="Snap to 5 cm steps"><input type="checkbox" id="chk-snap" checked /> Snap</label>
+            <button id="btn-size" title="Scale the selection evenly around its centre (R)">Scale</button>
+            <button id="btn-faces" title="Drag one face at a time; the opposite face stays put (F)">Faces</button>
+            <label class="check" title="Snap to 5 cm steps and to the faces of nearby objects (hold Alt to turn off)"><input type="checkbox" id="chk-snap" checked /> Snap</label>
+          </div>
+          <div class="group">
+            <label class="check" title="Show this room’s other levels faintly (3D objects, device shapes and starts), and snap to them"><input type="checkbox" id="chk-ghosts" checked /> Ghosts</label>
           </div>
         </div>
         <div id="vp-hint"></div>
@@ -77,16 +81,18 @@
             <h4>3D view</h4>
             <p><b>Drag</b> to look around · <b>WASD</b>/arrows to walk (mouse over the view)</p>
             <p><b>Click</b> an object to select it — near misses count</p>
-            <p><b>G</b> move · <b>R</b> resize · <b>V</b> eye view / overview</p>
+            <p><b>G</b> move · <b>R</b> scale · <b>F</b> faces (drag one side) · <b>V</b> eye view / overview</p>
+            <p>With <b>Snap</b> on, things snap to nearby edges and faces · hold <b>Alt</b> to drag freely</p>
             <p>Overview: drag to orbit, scroll to zoom, <b>double-click the floor</b> to stand there</p>
-            <p>Faint objects belong to other levels of this room</p>
+            <p><b>Ghosts</b>: faint objects, shapes and starts from this room’s other levels — line things up with them</p>
           </div>
           <div>
             <h4>Device screen</h4>
             <p>The live 2D level from the current view</p>
             <p>Pick a shape tool and <b>drag</b> to draw a shape fixed to the device</p>
             <p>Drag shapes to move, drag their edges to resize</p>
-            <p>Drag the <b>orange marker</b> to move the start</p>
+            <p>Drag the <b>orange marker</b> to move the start (it snaps onto ledges and other levels’ starts)</p>
+            <p><b>+ Hint</b> draws an invisible zone: the level’s hint appears when the character touches it</p>
             <h4>Everywhere</h4>
             <p><b>Ctrl+Z / Ctrl+Y</b> undo / redo · <b>Ctrl+S</b> save · <b>Ctrl+D</b> duplicate</p>
             <p><b>Delete</b> remove · <b>Esc</b> deselect · <b>P</b> play · <b>[ ]</b> previous / next level</p>

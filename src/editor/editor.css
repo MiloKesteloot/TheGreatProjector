@@ -132,7 +132,7 @@ h3 { margin: 0; font-size: 13px; font-weight: 600; color: #f1f1f4; }
 .help { color: #8b8c96; font-size: 12px; margin: 10px 0 0; }
 .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 10px; }
 
-#dev-tools button { padding: 3px 9px; font-size: 12px; }
+#dev-tools button { padding: 3px 7px; font-size: 12px; }
 #dev-canvas {
   display: block; width: 400px; height: 300px; border: 1px solid #45474f; border-radius: 4px;
   background: #fff; touch-action: none;
@@ -165,6 +165,7 @@ button.chipbtn.on { background: #3b5bdb; border-color: #4c6ef5; color: #fff; }
 .chip.purple { background: #8a3ffc; border-color: #8a3ffc; }
 .chip.blue { background: #4a7dff; border-color: #4a7dff; }
 .chip.yellow { background: #ffd84a; border-color: #ffd84a; }
+.chip.hintzone { background: rgba(21, 170, 191, 0.25); border: 1px dashed #15aabf; }
 .chip.glass { opacity: 0.6; border-radius: 50%; }
 .chip.nowalk { background: repeating-linear-gradient(45deg, #ccc 0 2px, #777 2px 4px); }
 

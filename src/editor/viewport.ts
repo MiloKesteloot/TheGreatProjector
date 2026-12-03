@@ -9,6 +9,7 @@ import type { World } from '../world';
 import type { Bounds } from './objects';
 
 export type ViewMode = 'player' | 'orbit';
+export type GizmoMode = 'translate' | 'scale' | 'faces';
 
 export interface ViewportEvents {
   /** Clicked an object (index) or empty space (null). */
@@ -17,6 +18,8 @@ export interface ViewportEvents {
   gizmoChange(b: Bounds): void;
   /** Gizmo drag finished. */
   gizmoEnd(): void;
+  /** Faces mode: one face of the selection was dragged to `value` along `axis` (live). */
+  faceChange(axis: 0 | 1 | 2, side: -1 | 1, value: number): void;
   /** The eye position was moved by double-clicking the floor in the overview. */
   poseMoved(): void;
 }
@@ -46,12 +49,22 @@ export class Viewport {
   private selected: number | null = null;
   private hoverIdx: number | null = null;
   private listHover: number | null = null;
+  private showGhosts = true;
+  private level = 0;
+  // Faces mode: a handle on each resizable face; drag one to move just that face.
+  private gizmoMode: GizmoMode = 'translate';
+  private faceGroup = new THREE.Group();
+  private faces: { axis: 0 | 1 | 2; side: -1 | 1; mesh: THREE.Mesh }[] = [];
+  private hoverFace = -1;
+  private faceDrag: { axis: 0 | 1 | 2; side: -1 | 1; origin: THREE.Vector3; offset: number } | null = null;
+  private faceMat = new THREE.MeshBasicMaterial({ color: 0x1c7ed6, depthTest: false, transparent: true });
+  private faceHotMat = new THREE.MeshBasicMaterial({ color: 0xff7a00, depthTest: false, transparent: true });
 
   constructor(private canvas: HTMLCanvasElement, private frameEl: HTMLElement, private ev: ViewportEvents) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.scene.background = new THREE.Color(0xffffff);
-    this.scene.add(this.worldGroup, this.selBox, this.hoverBox, this.proxy);
+    this.scene.add(this.worldGroup, this.selBox, this.hoverBox, this.proxy, this.faceGroup);
     this.selBox.visible = false;
     this.hoverBox.visible = false;
     this.playerCam.rotation.order = 'YXZ';
@@ -117,8 +130,10 @@ export class Viewport {
 
   /** Objects of the active level are shown normally; objects of other levels become faint ghosts. */
   setLevel(level: number) {
+    this.level = level;
     for (const { level: l, obj } of this.levelObjs) {
       const active = l === level;
+      obj.visible = active || this.showGhosts;
       obj.userData.ghost = !active;
       if (obj instanceof THREE.Mesh) {
         const m = obj.material as THREE.MeshBasicMaterial;
@@ -132,6 +147,12 @@ export class Viewport {
         obj.visible = active;
       }
     }
+  }
+
+  /** Show or hide the faint objects that belong to the room's other levels. */
+  setGhosts(on: boolean) {
+    this.showGhosts = on;
+    this.setLevel(this.level);
   }
 
   setMode(mode: ViewMode, roomHeight = 4) {
@@ -148,8 +169,10 @@ export class Viewport {
     }
   }
 
-  setGizmoMode(m: 'translate' | 'scale') {
-    this.gizmo.setMode(m);
+  setGizmoMode(m: GizmoMode) {
+    this.gizmoMode = m;
+    if (m === 'faces') this.gizmo.detach();
+    else this.gizmo.setMode(m);
   }
 
   setSnap(on: boolean) {
@@ -163,6 +186,7 @@ export class Viewport {
     if (!b) {
       this.selBox.visible = false;
       this.gizmo.detach();
+      this.setFaces(null);
       this.refreshHoverBox();
       return;
     }
@@ -175,6 +199,13 @@ export class Viewport {
       this.proxy.scale.set(sx, sy, sz);
       this.proxy.updateMatrixWorld();
     }
+    if (this.gizmoMode === 'faces') {
+      this.gizmo.detach();
+      this.setFaces(b, axes?.size ?? [true, true, true]);
+      this.refreshHoverBox();
+      return;
+    }
+    this.setFaces(null);
     if (this.gizmo.object !== this.proxy) this.gizmo.attach(this.proxy);
     if (axes) {
       const a = this.gizmo.mode === 'scale' ? axes.size : axes.move;
@@ -185,6 +216,64 @@ export class Viewport {
     this.refreshHoverBox();
   }
 
+  /** Place a handle on each face that may be resized. */
+  private setFaces(b: Bounds | null, free: boolean[] = []) {
+    const want: { axis: 0 | 1 | 2; side: -1 | 1 }[] = [];
+    if (b) for (const axis of [0, 1, 2] as const) if (free[axis]) want.push({ axis, side: -1 }, { axis, side: 1 });
+    if (want.length !== this.faces.length || want.some((w, i) => w.axis !== this.faces[i].axis || w.side !== this.faces[i].side)) {
+      this.faceGroup.clear();
+      this.faces = want.map((w) => {
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), this.faceMat);
+        mesh.renderOrder = 999;
+        this.faceGroup.add(mesh);
+        return { ...w, mesh };
+      });
+      this.hoverFace = -1;
+    }
+    if (!b) return;
+    for (const f of this.faces) {
+      const p = new THREE.Vector3(...b.center);
+      p.setComponent(f.axis, b.center[f.axis] + (f.side * b.size[f.axis]) / 2);
+      f.mesh.position.copy(p);
+    }
+  }
+
+  private setHoverFace(i: number) {
+    if (i === this.hoverFace) return;
+    this.hoverFace = i;
+    this.faces.forEach((f, j) => (f.mesh.material = j === i ? this.faceHotMat : this.faceMat));
+    this.canvas.style.cursor = i >= 0 ? 'grab' : '';
+  }
+
+  /** The face handle under the pointer (within a few pixels), or -1. */
+  private faceAt(cx: number, cy: number): number {
+    const r = this.canvas.getBoundingClientRect();
+    let best = -1;
+    let bestD = 14;
+    this.faces.forEach((f, i) => {
+      const v = f.mesh.position.clone().project(this.activeCam);
+      if (v.z > 1) return;
+      const d = Math.hypot(((v.x + 1) / 2) * r.width - (cx - r.left), ((1 - v.y) / 2) * r.height - (cy - r.top));
+      if (d < bestD) {
+        bestD = d;
+        best = i;
+      }
+    });
+    return best;
+  }
+
+  /** Position along the face's axis line closest to the pointer ray. */
+  private axisParam(origin: THREE.Vector3, axis: 0 | 1 | 2, cx: number, cy: number): number | null {
+    const ray = this.rayAt(cx, cy).ray;
+    const d = new THREE.Vector3().setComponent(axis, 1);
+    const w0 = origin.clone().sub(ray.origin);
+    const b = d.dot(ray.direction);
+    const denom = 1 - b * b;
+    if (denom < 1e-4) return null; // looking straight along the axis
+    const t = (b * ray.direction.dot(w0) - d.dot(w0)) / denom;
+    return origin.getComponent(axis) + t;
+  }
+
   /** Highlight an object because the mouse is over it in the object list. */
   setListHover(index: number | null) {
     this.listHover = index;
@@ -192,7 +281,7 @@ export class Viewport {
   }
 
   get dragging() {
-    return this.gizmo.dragging;
+    return this.gizmo.dragging || this.faceDrag !== null;
   }
 
   resize() {
@@ -245,6 +334,9 @@ export class Viewport {
   }
 
   render() {
+    // Face handles keep a constant size on screen.
+    const cam = this.activeCam;
+    for (const f of this.faces) f.mesh.scale.setScalar(f.mesh.position.distanceTo(cam.position) * 0.022);
     this.renderer.render(this.scene, this.activeCam);
   }
 
@@ -256,11 +348,27 @@ export class Viewport {
   private onDown(e: PointerEvent) {
     // Let the gizmo take the drag when the pointer is over one of its handles.
     if (e.button === 0 && this.gizmo.axis !== null) return;
+    if (e.button === 0 && this.hoverFace >= 0) {
+      const f = this.faces[this.hoverFace];
+      const origin = f.mesh.position.clone();
+      const t = this.axisParam(origin, f.axis, e.clientX, e.clientY);
+      this.faceDrag = { axis: f.axis, side: f.side, origin, offset: t === null ? 0 : origin.getComponent(f.axis) - t };
+      this.canvas.setPointerCapture(e.pointerId);
+      this.canvas.style.cursor = 'grabbing';
+      this.orbit.enabled = false;
+      return;
+    }
     this.down = { x: e.clientX, y: e.clientY, button: e.button, looked: false };
     if (this.mode === 'player' && (e.button === 0 || e.button === 2)) this.canvas.setPointerCapture(e.pointerId);
   }
 
   private onMove(e: PointerEvent) {
+    const fd = this.faceDrag;
+    if (fd) {
+      const t = this.axisParam(fd.origin, fd.axis, e.clientX, e.clientY);
+      if (t !== null) this.ev.faceChange(fd.axis, fd.side, t + fd.offset);
+      return;
+    }
     const d = this.down;
     if (d && this.mode === 'player' && !this.gizmo.dragging) {
       if (!d.looked && Math.hypot(e.clientX - d.x, e.clientY - d.y) > 4) d.looked = true;
@@ -271,10 +379,21 @@ export class Viewport {
       return;
     }
     if (d && this.mode === 'orbit' && Math.hypot(e.clientX - d.x, e.clientY - d.y) > 4) d.looked = true;
-    if (!d && !this.gizmo.dragging) this.setHoverIdx(this.gizmo.axis !== null ? null : this.pickAt(e.clientX, e.clientY));
+    if (!d && !this.gizmo.dragging) {
+      const fi = this.faceAt(e.clientX, e.clientY);
+      this.setHoverFace(fi);
+      this.setHoverIdx(this.gizmo.axis !== null || fi >= 0 ? null : this.pickAt(e.clientX, e.clientY));
+    }
   }
 
   private onUp(e: PointerEvent) {
+    if (this.faceDrag) {
+      this.faceDrag = null;
+      this.orbit.enabled = this.mode === 'orbit';
+      this.canvas.style.cursor = this.hoverFace >= 0 ? 'grab' : '';
+      this.ev.gizmoEnd();
+      return;
+    }
     const d = this.down;
     this.down = null;
     if (!d || d.looked || d.button !== 0 || this.gizmo.dragging) return;
@@ -350,7 +469,7 @@ export class Viewport {
   private setHoverIdx(i: number | null) {
     if (i === this.hoverIdx) return;
     this.hoverIdx = i;
-    this.canvas.style.cursor = i !== null ? 'pointer' : '';
+    if (this.hoverFace < 0) this.canvas.style.cursor = i !== null ? 'pointer' : '';
     this.refreshHoverBox();
   }
 

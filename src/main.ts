@@ -14,6 +14,7 @@ const canvas2d = $<HTMLCanvasElement>('view2d');
 const frameEl = $('frame');
 const titleEl = $('title');
 const hintEl = $('hint');
+const promptEl = $('prompt');
 const fadeEl = $('fade');
 const menuEl = $('menu');
 const ctx2d = canvas2d.getContext('2d')!;
@@ -42,8 +43,7 @@ let time = 0;
 let flashT = 0; // device/character red flash timer
 let pushFrom = { x: 0, y: 0 };
 let unfocusFrom = { x: 0, y: 0 }; // where the character was when you unfocused
-let level2Timer = 0;
-let deaths = 0;
+let promptShown = false; // the level's hint prompt has been triggered
 let shown3dHelp = false;
 
 /** 'title' before the game starts, 'pause' when paused, null while playing. */
@@ -78,6 +78,11 @@ window.addEventListener('keydown', (e) => {
   keys.add(e.code);
 });
 window.addEventListener('keyup', (e) => keys.delete(e.code));
+// Left click switches between 2D and 3D (Enter does too).
+window.addEventListener('mousedown', (e) => {
+  if (menu || e.button !== 0) return;
+  pressed.add('Mouse0');
+});
 document.addEventListener('mousemove', (e) => {
   if (menu || mode !== '3d' || (!NO_LOCK && document.pointerLockElement !== canvas3d)) return;
   pose.yaw -= e.movementX * 0.0022;
@@ -191,6 +196,11 @@ function showHint(text: string, seconds = 0) {
   clearTimeout(hintTimeout);
   if (seconds > 0) hintTimeout = window.setTimeout(() => hintEl.classList.remove('show'), seconds * 1000);
 }
+/** The big centred prompt (level hints such as "Click to unfocus"). */
+function showPrompt(text: string) {
+  if (text) promptEl.textContent = text;
+  promptEl.classList.toggle('show', !!text);
+}
 let titleTimeout = 0;
 function showTitle(text: string, seconds = 1.6) {
   titleEl.textContent = text;
@@ -215,15 +225,27 @@ function setMode(m: Mode) {
 
 function introduceLevel() {
   showTitle(level().name);
-  showHint(level().hint ?? '', level().hint ? 6 : 0);
+}
+
+/** Show the level's hint once the character touches a hint zone (or right away if it has none). */
+function checkPrompt() {
+  const l = level();
+  if (promptShown || !l.hint || menu) return;
+  if (!l.hintZone || circleTouchesMP(char.x, char.y, CHAR_R, l.hintZone)) {
+    promptShown = true;
+    showPrompt(l.hint);
+  }
+}
+function hidePrompt() {
+  promptShown = false;
+  showPrompt('');
 }
 
 /** Start a level while in 2D, keeping the current view. */
 function enterLevel(i: number, quiet = false) {
   levelIdx = i;
   scene.setLevel(i);
-  level2Timer = 0;
-  deaths = 0;
+  hidePrompt();
   if (roomIdx === 0 && i === 1) unfocusUnlocked = true;
   if (!quiet) introduceLevel();
   const p = project(world, pose, levelIdx, level().device);
@@ -237,12 +259,11 @@ function enterLevel(i: number, quiet = false) {
     setMode('2d');
     draw2d({ x: char.x, y: char.y, facing });
   } else {
-    // The new start doesn't fit this view: pull out so the player can fix it.
+    // The new start doesn't fit this view: calmly pull out so the player can find another one.
+    // (No red flash — they didn't do anything wrong.)
     start = { x: level().start[0], y: level().start[1] };
     char.reset(start.x, start.y);
     beginUnfocus();
-    flashT = 1.2;
-    showHint(`${chk.reason} Find another view.`, 4);
   }
 }
 
@@ -250,6 +271,7 @@ function beginUnfocus() {
   previewPoseKey = '';
   unfocusFrom = { x: char.x, y: char.y };
   showHint('');
+  hidePrompt();
   lift(1);
   setMode('to3d');
 }
@@ -284,7 +306,6 @@ function advance() {
 }
 
 function die() {
-  deaths++;
   setMode('dead');
 }
 
@@ -326,13 +347,13 @@ function frame(now: number) {
 }
 
 function update(dt: number) {
-  const space = pressed.has('Space');
+  const toggle = pressed.has('Mouse0') || pressed.has('Enter') || pressed.has('NumpadEnter');
   frameEl.classList.toggle('flash', flashT > 0 && Math.floor(flashT * 8) % 2 === 0);
   scene.setDeviceFlash(flashT > 0 && Math.floor(flashT * 8) % 2 === 0);
 
   switch (mode) {
     case '2d': {
-      if (space && unfocusUnlocked) {
+      if (toggle && unfocusUnlocked) {
         beginUnfocus();
         break;
       }
@@ -345,13 +366,13 @@ function update(dt: number) {
       if (input.left !== input.right) facing = input.right ? 1 : -1;
       char.update(dt, input);
       if (proj) {
-        if (circleTouchesMP(char.x, char.y, CHAR_R, proj.goal)) setMode('won');
+        if (circleTouchesMP(char.x, char.y, CHAR_R, proj.goal)) {
+          hidePrompt();
+          setMode('won');
+        }
         else if (circleTouchesMP(char.x, char.y, CHAR_R * 0.85, proj.hazard) || char.y < -CHAR_R * 2) die();
       }
-      if (roomIdx === 0 && levelIdx === 1) {
-        level2Timer += dt;
-        if ((level2Timer > 5 || deaths > 0) && !hintEl.classList.contains('show')) showHint('Press SPACE to unfocus');
-      }
+      checkPrompt();
       draw2d({ x: char.x, y: char.y, facing });
       break;
     }
@@ -385,7 +406,7 @@ function update(dt: number) {
         setMode('3d');
         if (!shown3dHelp && flashT === 0) {
           shown3dHelp = true;
-          showHint('WASD to walk · mouse to look · SPACE to look through the device', 8);
+          showHint('WASD to walk · mouse to look · click to look through the device', 8);
         }
       }
       break;
@@ -404,7 +425,7 @@ function update(dt: number) {
       drawPreview();
       lift(0);
       scene.render(pose, true);
-      if (space) tryFocus();
+      if (toggle) tryFocus();
       break;
     }
     case 'to2d': {
@@ -449,6 +470,7 @@ function jumpToLevel(room: number, lvl: number, keepUnlock = false) {
   canvas3d.style.opacity = '0';
   fadeEl.style.opacity = '0';
   titleEl.classList.remove('show');
+  hintEl.classList.remove('show');
   enterLevel(lvl);
 }
 function stepLevel(dir: 1 | -1) {

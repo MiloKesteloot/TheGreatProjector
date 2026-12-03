@@ -14,8 +14,8 @@ import {
 import { project } from '../projection';
 import { checkStart, type StartCheck } from '../physics2d';
 import type { World } from '../world';
-import { Viewport, isTyping } from './viewport';
-import { DeviceEditor, type DevSel, type Layer, type Tool } from './device';
+import { Viewport, isTyping, type GizmoMode } from './viewport';
+import { DeviceEditor, rectsOf, type DevSel, type Layer, type Tool } from './device';
 import { objBounds, applyBounds, freeAxes, newObject, describe, type Bounds } from './objects';
 
 const DEV = import.meta.env.DEV;
@@ -38,6 +38,18 @@ let version = 0;
 let previewKey = '';
 let inspectorKey = '';
 
+/** Every level gets a (possibly empty) hint-zone list while editing. */
+function normalize(d: GameData): GameData {
+  for (const r of d.rooms) for (const l of r.levels) l.device.hint ??= [];
+  return d;
+}
+/** The levels file text: empty hint-zone lists are left out. */
+function serialize(): string {
+  const c = JSON.parse(JSON.stringify(data)) as GameData;
+  for (const r of c.rooms) for (const l of r.levels) if (!l.device.hint?.length) delete l.device.hint;
+  return formatData(c);
+}
+
 const room = (): RoomData => data.rooms[roomI];
 const level = (): LevelDef => room().levels[levelI];
 const snapshot = () => JSON.stringify(data);
@@ -48,6 +60,35 @@ const toDeg = (r: number) => Math.round(((r * 180) / Math.PI) * 10) / 10;
 // ======================================================================
 // Views
 // ======================================================================
+let snapOn = true;
+let ghostsOn = localStorage.getItem('great-projector-editor-ghosts') !== '0';
+let altHeld = false;
+const SNAP_3D = 0.1; // metres: faces this close to another object's face snap to it
+
+/** Face positions along an axis that a dragged object can snap to (walls, floor and other objects). */
+function snapTargets3d(axis: number, skip: number): number[] {
+  const r = room();
+  const [w, d, hgt] = r.size;
+  const out = axis === 0 ? [-w / 2, w / 2] : axis === 1 ? [0, hgt] : [-d / 2, d / 2];
+  r.objects.forEach((o, i) => {
+    if (i === skip) return;
+    const ol = objLevel(o);
+    if (ol !== undefined && ol !== levelI && !ghostsOn) return;
+    const b = objBounds(o, r);
+    out.push(b.center[axis] - b.size[axis] / 2, b.center[axis] + b.size[axis] / 2);
+  });
+  return out;
+}
+/** The offset that snaps the nearest of `vals` onto a target, if any is within reach. */
+function snapOffset3d(vals: number[], targets: number[]): number | null {
+  let best: number | null = null;
+  for (const v of vals) for (const t of targets) {
+    const off = t - v;
+    if (Math.abs(off) <= SNAP_3D && (best === null || Math.abs(off) < Math.abs(best))) best = off;
+  }
+  return best;
+}
+
 const viewport = new Viewport($<HTMLCanvasElement>('vp-canvas'), $('vp-frame'), {
   pick(i) {
     select(i === null ? null : { obj: i });
@@ -57,10 +98,34 @@ const viewport = new Viewport($<HTMLCanvasElement>('vp-canvas'), $('vp-frame'), 
     const o = room().objects[selObj];
     const orig = objBounds(o, room());
     const free = freeAxes(o);
-    applyBounds(o, {
-      center: b.center.map((v, a) => (free.move[a] ? v : orig.center[a])) as Bounds['center'],
-      size: b.size.map((v, a) => (free.size[a] ? v : orig.size[a])) as Bounds['size'],
-    });
+    const center = b.center.map((v, a) => (free.move[a] ? v : orig.center[a])) as Bounds['center'];
+    const size = b.size.map((v, a) => (free.size[a] ? v : orig.size[a])) as Bounds['size'];
+    // Moving: snap the faces of the axis being dragged onto nearby faces of other things.
+    if (snapOn && !altHeld && gizmoMode === 'translate') {
+      for (let a = 0; a < 3; a++) {
+        if (Math.abs(center[a] - orig.center[a]) < 1e-9) continue;
+        const off = snapOffset3d([center[a] - size[a] / 2, center[a] + size[a] / 2], snapTargets3d(a, selObj));
+        if (off !== null) center[a] += off;
+      }
+    }
+    applyBounds(o, { center, size });
+    live(true);
+  },
+  faceChange(axis, side, value) {
+    if (selObj === null) return;
+    const o = room().objects[selObj];
+    const b = objBounds(o, room());
+    let lo = b.center[axis] - b.size[axis] / 2;
+    let hi = b.center[axis] + b.size[axis] / 2;
+    if (snapOn && !altHeld) {
+      const off = snapOffset3d([value], snapTargets3d(axis, selObj));
+      value = off !== null ? value + off : Math.round(value / 0.05) * 0.05;
+    }
+    if (side > 0) hi = Math.max(lo + 0.02, value);
+    else lo = Math.min(hi - 0.02, value);
+    b.center[axis] = (lo + hi) / 2;
+    b.size[axis] = hi - lo;
+    applyBounds(o, b);
     live(true);
   },
   gizmoEnd: () => commit(),
@@ -109,7 +174,7 @@ function commit() {
     history.push(j);
     if (history.length > 300) history.shift();
     hIdx = history.length - 1;
-    localStorage.setItem(DRAFT_KEY, formatData(data));
+    localStorage.setItem(DRAFT_KEY, serialize());
   }
   worldDirty = true;
   refresh();
@@ -130,9 +195,9 @@ function restore(idx: number) {
   roomI = Math.min(roomI, data.rooms.length - 1);
   levelI = Math.min(levelI, room().levels.length - 1);
   if (selObj !== null && selObj >= room().objects.length) selObj = null;
-  if (devSel && devSel !== 'start' && !level().device[devSel.layer][devSel.index]) devSel = null;
+  if (devSel && devSel !== 'start' && !rectsOf(level(), devSel.layer)[devSel.index]) devSel = null;
   device.sel = devSel;
-  localStorage.setItem(DRAFT_KEY, formatData(data));
+  localStorage.setItem(DRAFT_KEY, serialize());
   worldDirty = true;
   refresh();
 }
@@ -141,11 +206,14 @@ const redo = () => hIdx < history.length - 1 && restore(hIdx + 1);
 
 async function save() {
   if (!DEV) return download();
+  const btnEl = $<HTMLButtonElement>('btn-save');
+  btnEl.textContent = 'Saving…';
+  btnEl.disabled = true;
   try {
-    const r = await fetch('/__levels', { method: 'POST', body: formatData(data) + '\n' });
+    const sent = snapshot();
+    const r = await fetch('/__levels', { method: 'POST', body: serialize() + '\n' });
     if (!r.ok) throw new Error(await r.text());
-    savedJSON = snapshot();
-    toast('Saved to src/levels.json');
+    savedJSON = sent; // edits made while saving stay unsaved
   } catch (e) {
     alert(`Save failed: ${e}`);
   }
@@ -153,7 +221,7 @@ async function save() {
 }
 
 function download() {
-  const blob = new Blob([formatData(data) + '\n'], { type: 'application/json' });
+  const blob = new Blob([serialize() + '\n'], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = 'levels.json';
@@ -171,7 +239,7 @@ function importFile() {
     try {
       const d = JSON.parse(await f.text());
       if (d?.version !== 1 || !Array.isArray(d.rooms) || d.rooms.length === 0) throw new Error('not a levels file');
-      data = d;
+      data = normalize(d);
       goToRoom(0, false);
       commit();
       toast(`Loaded ${f.name}`);
@@ -192,7 +260,7 @@ async function revertToSaved() {
 }
 
 function playtest(how: 'view' | 'entry' | 'start') {
-  localStorage.setItem(DRAFT_KEY, formatData(data));
+  localStorage.setItem(DRAFT_KEY, serialize());
   const p = viewport.pose;
   let url = './index.html?draft';
   if (how !== 'start') url += `&room=${roomI + 1}&level=${levelI + 1}`;
@@ -398,7 +466,7 @@ function stepLevel(d: -1 | 1) {
 const blankLevel = (name: string): LevelDef => ({
   name,
   start: [30, 62],
-  device: { solid: [[0, 40, 60, 50]], hazard: [], goal: [[360, 40, 390, 70]] },
+  device: { solid: [[0, 40, 60, 50]], hazard: [], goal: [[360, 40, 390, 70]], hint: [] },
 });
 
 function addRoom() {
@@ -523,7 +591,7 @@ function duplicateSelection() {
     selObj = room().objects.length - 1;
     commit();
   } else if (devSel && devSel !== 'start') {
-    const rs = level().device[devSel.layer];
+    const rs = rectsOf(level(), devSel.layer);
     const r = rs[devSel.index];
     const w = r[2] - r[0];
     rs.push([r[0] + w + 5, r[1], r[2] + w + 5, r[3]]);
@@ -535,7 +603,7 @@ function duplicateSelection() {
 
 function deleteSelection() {
   if (devSel && devSel !== 'start') {
-    level().device[devSel.layer].splice(devSel.index, 1);
+    rectsOf(level(), devSel.layer).splice(devSel.index, 1);
     devSel = null;
     device.sel = null;
     commit();
@@ -572,9 +640,11 @@ function renderChrome() {
   const dirty = isDirty();
   const status = $('status');
   if (DEV) {
-    status.textContent = dirty ? '● Unsaved' : 'Saved';
+    status.textContent = dirty ? '● Unsaved' : '';
     status.className = dirty ? 'status dirty' : 'status';
-    $<HTMLButtonElement>('btn-save').disabled = !dirty;
+    const saveBtn = $<HTMLButtonElement>('btn-save');
+    saveBtn.disabled = !dirty;
+    saveBtn.textContent = dirty ? 'Save' : 'Saved ✓';
   } else {
     status.textContent = dirty ? '● Changed (download to keep)' : '';
     status.className = dirty ? 'status dirty' : 'status';
@@ -586,12 +656,12 @@ function renderChrome() {
   $('gizmo-tools').classList.toggle('hidden', selObj === null);
 
   // Device tools
-  const tools: [Tool, string, string][] = [['select', 'Select', ''], ['solid', 'Solid', 'black'], ['hazard', 'Hazard', 'red'], ['goal', 'Goal', 'purple']];
+  const tools: [Tool, string, string][] = [['select', 'Select', ''], ['solid', 'Solid', 'black'], ['hazard', 'Hazard', 'red'], ['goal', 'Goal', 'purple'], ['hint', 'Hint', 'hintzone']];
   $('dev-tools').replaceChildren(...tools.map(([t, l, chip]) =>
     btn(h('span', {}, chip ? h('i', { class: `chip ${chip}` }) : null, t === 'select' ? l : `+ ${l}`), () => {
       device.tool = t;
       renderChrome();
-    }, { cls: device.tool === t ? 'on' : '', title: t === 'select' ? 'Select, move and resize' : `Drag on the screen to draw a ${l.toLowerCase()} shape fixed to the device` }),
+    }, { cls: device.tool === t ? 'on' : '', title: t === 'select' ? 'Select, move and resize' : t === 'hint' ? 'Drag to draw an invisible zone that shows the level’s hint' : `Drag on the screen to draw a ${l.toLowerCase()} shape fixed to the device` }),
   ));
   $('dev-canvas').classList.toggle('drawing', device.tool !== 'select');
   renderHint();
@@ -602,7 +672,7 @@ function renderHint() {
     viewport.mode === 'player'
       ? ['Drag to look', 'WASD to walk', 'Click to select']
       : ['Drag to orbit', 'Scroll to zoom', 'Double-click the floor to stand there'];
-  if (selObj !== null) parts.push('G move · R resize · Del delete');
+  if (selObj !== null) parts.push(gizmoMode === 'faces' ? 'Drag a handle to move that face' : 'G move · R scale · F faces · Del delete');
   $('vp-hint').textContent = parts.join(' · ');
 }
 
@@ -658,7 +728,7 @@ function buildInspector(): Node[] {
   if (devSel) {
     const l = level();
     const { layer, index } = devSel;
-    const rc = l.device[layer][index];
+    const rc = rectsOf(l, layer)[index];
     if (!rc) return [];
     const setK = (k: number) => (v: number) => (rc[k] = v);
     return [section('Device shape', [
@@ -666,18 +736,20 @@ function buildInspector(): Node[] {
         btn('Delete', deleteSelection, { cls: 'danger', title: 'Delete' }),
         closeBtn,
       ],
-      swatches<Layer>('Kind', [['solid', 'Solid', 'black'], ['hazard', 'Hazard', 'red'], ['goal', 'Goal', 'purple']], layer, (v) => {
+      swatches<Layer>('Kind', [['solid', 'Solid', 'black'], ['hazard', 'Hazard', 'red'], ['goal', 'Goal', 'purple'], ['hint', 'Hint zone', 'hintzone']], layer, (v) => {
         if (v === layer) return;
-        l.device[layer].splice(index, 1);
-        l.device[v].push(rc as Rect);
-        devSel = { layer: v, index: l.device[v].length - 1 };
+        rectsOf(l, layer).splice(index, 1);
+        rectsOf(l, v).push(rc as Rect);
+        devSel = { layer: v, index: rectsOf(l, v).length - 1 };
         device.sel = devSel;
       }),
       h('div', { class: 'grid' },
         numField('left', () => rc[0], setK(0), 1), numField('right', () => rc[2], setK(2), 1),
         numField('bottom', () => rc[1], setK(1), 1), numField('top', () => rc[3], setK(3), 1),
       ),
-      h('p', { class: 'help' }, 'Drawn on the device screen itself, so it never moves with the view.'),
+      h('p', { class: 'help' }, layer === 'hint'
+        ? 'Invisible in the game. The level’s hint appears when the character touches it.'
+        : 'Drawn on the device screen itself, so it never moves with the view.'),
     )];
   }
 
@@ -692,9 +764,11 @@ function buildInspector(): Node[] {
   const levelSection = section(`Level ${l.name}`, [],
     h('div', { class: 'grid' },
       textField('Name', l.name, (v) => (l.name = v.trim() || l.name)),
-      textField('Hint (shown when the level starts)', l.hint ?? '', (v) => (l.hint = v.trim() || undefined), 'optional'),
+      textField('Hint (shown in the middle of the screen)', l.hint ?? '', (v) => (l.hint = v.trim() || undefined), 'optional, e.g. Click to unfocus'),
     ),
-    h('p', { class: 'help' }, 'Draw device shapes and move the start on the device screen above. Click things in the 3D view to edit them.'),
+    h('p', { class: 'help' }, rectsOf(l, 'hint').length
+      ? 'The hint appears when the character touches one of this level’s hint zones.'
+      : 'With no hint zone (+ Hint on the device screen), the hint shows as soon as the level starts.'),
   );
   const entry = r.entry;
   const setEntry = (k: 'x' | 'z' | 'yaw' | 'pitch') => (v: number) => {
@@ -852,6 +926,7 @@ function refresh() {
   if (worldDirty || !world) rebuildWorld();
   viewport.setLevel(levelI);
   device.level = level();
+  device.ghosts = room().levels.map((l, i) => ({ name: l.name, level: l })).filter((_, i) => i !== levelI);
   device.sel = devSel;
   version++;
   syncSelection();
@@ -882,11 +957,15 @@ function renderPose() {
 // ======================================================================
 // Toolbar wiring & shortcuts
 // ======================================================================
-function setGizmo(m: 'translate' | 'scale') {
+let gizmoMode: GizmoMode = 'translate';
+function setGizmo(m: GizmoMode) {
+  gizmoMode = m;
   viewport.setGizmoMode(m);
   $('btn-move').classList.toggle('on', m === 'translate');
   $('btn-size').classList.toggle('on', m === 'scale');
+  $('btn-faces').classList.toggle('on', m === 'faces');
   syncSelection();
+  renderHint();
 }
 function setView(m: 'player' | 'orbit') {
   viewport.setMode(m, room().size[2]);
@@ -895,9 +974,17 @@ function setView(m: 'player' | 'orbit') {
   renderHint();
 }
 function setSnap(on: boolean) {
+  snapOn = on;
   viewport.setSnap(on);
   device.snap = on;
   $<HTMLInputElement>('chk-snap').checked = on;
+}
+function setGhosts(on: boolean) {
+  ghostsOn = on;
+  localStorage.setItem('great-projector-editor-ghosts', on ? '1' : '0');
+  viewport.setGhosts(on);
+  device.showGhosts = on;
+  $<HTMLInputElement>('chk-ghosts').checked = on;
 }
 function toggleHelp(show?: boolean) {
   const el = $('help');
@@ -946,6 +1033,11 @@ $('btn-eye').onclick = () => setView('player');
 $('btn-orbit').onclick = () => setView('orbit');
 $('btn-move').onclick = () => setGizmo('translate');
 $('btn-size').onclick = () => setGizmo('scale');
+$('btn-faces').onclick = () => setGizmo('faces');
+$<HTMLInputElement>('chk-ghosts').onchange = (e) => setGhosts((e.target as HTMLInputElement).checked);
+window.addEventListener('keydown', (e) => (altHeld = e.altKey));
+window.addEventListener('keyup', (e) => (altHeld = e.altKey));
+window.addEventListener('blur', () => (altHeld = false));
 $<HTMLInputElement>('chk-snap').onchange = (e) => setSnap((e.target as HTMLInputElement).checked);
 $('btn-add').onclick = () =>
   openMenu($('btn-add'), [
@@ -981,6 +1073,7 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'Delete' || e.code === 'Backspace') { e.preventDefault(); deleteSelection(); }
   else if (e.code === 'KeyG') setGizmo('translate');
   else if (e.code === 'KeyR') setGizmo('scale');
+  else if (e.code === 'KeyF') setGizmo('faces');
   else if (e.code === 'KeyV') setView(viewport.mode === 'player' ? 'orbit' : 'player');
   else if (e.code === 'KeyP') playtest('view');
   else if (e.code === 'BracketLeft') stepLevel(-1);
@@ -1000,12 +1093,14 @@ async function load() {
   let fileData: GameData;
   if (DEV) fileData = await (await fetch('/__levels')).json();
   else fileData = (await import('../levels.json')).default as unknown as GameData;
+  normalize(fileData);
   savedJSON = JSON.stringify(fileData);
   data = fileData;
   const draft = localStorage.getItem(DRAFT_KEY);
   if (draft) {
     try {
       const d = JSON.parse(draft) as GameData;
+      if (d?.version === 1) normalize(d);
       if (d?.version === 1 && JSON.stringify(d) !== savedJSON && confirm('You have unsaved level-editor changes from last time. Restore them?')) data = d;
     } catch {
       /* ignore a broken draft */
@@ -1016,6 +1111,7 @@ async function load() {
   viewport.pose = poseFromDeg(room().entry);
   viewport.resize();
   setSnap(true);
+  setGhosts(ghostsOn);
   setGizmo('translate');
   setView('player');
   refresh();
@@ -1032,7 +1128,7 @@ function loop(now: number) {
   if (world) {
     viewport.update(dt, world.bounds);
     updatePreview();
-    device.draw(now / 1000);
+    device.draw();
     viewport.render();
     renderPose();
   }

@@ -86,6 +86,32 @@ body[data-mode='3d'] #crosshair {
   opacity: 1;
 }
 
+/* Level hints ("Click to unfocus"): big, quiet, centred over the screen. */
+#prompt {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%) translateY(8px);
+  max-width: 80vw;
+  text-align: center;
+  font-family: 'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif;
+  font-style: italic;
+  font-size: clamp(26px, 4.2vmin, 46px);
+  letter-spacing: 0.02em;
+  color: #2b2238;
+  text-shadow: 0 0 18px #fff, 0 0 6px #fff;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.9s ease, transform 0.9s ease;
+}
+#prompt.show {
+  opacity: 0.92;
+  transform: translate(-50%, -50%);
+}
+body[data-mode='to3d'] #prompt,
+body[data-mode='3d'] #prompt,
+body[data-mode='to2d'] #prompt { opacity: 0; transition-duration: 0.25s; }
+
 #fade {
   position: fixed;
   inset: 0;
@@ -107,7 +133,7 @@ body[data-mode='3d'] #crosshair {
   opacity: 0;
 }
 
-#frame, #crosshair, #title, #hint, #fade { z-index: 2; }
+#frame, #crosshair, #title, #hint, #prompt, #fade { z-index: 2; }
 #version { z-index: 4; }
 
 /* ---------- Title / pause menu ---------- */

@@ -8,8 +8,8 @@ npm run dev      # http://localhost:5173
 npm run build    # static site in dist/
 ```
 
-**Controls** — 2D: ←/→ (or A/D) move, ↑ (or W/Z) jump. 3D: WASD walk, click then mouse to look.
-SPACE switches between them (from level 1-2 on).
+**Controls** — 2D: ←/→ (or A/D) move, ↑ (or W/Z) jump. 3D: WASD walk, mouse to look.
+Left click (or Enter) switches between them (from level 1-2 on). Esc pauses.
 
 **Debug** — keys **9** / **0** skip to the next / previous level. `?room=2&level=1` starts at a
 level; `&pose=x,z,yawDeg,pitchDeg` sets the view; `&3d` starts unfocused; `&draft` plays the
@@ -28,12 +28,17 @@ as a draft and offered back next time.
   ▶ Play (from your current view; ▾ for other ways to play).
 - **3D view** — *Eye view* is exactly what the device sees (dashed frame = the capture area):
   drag to look, WASD to walk. *Overview* orbits the room; double-click the floor to stand there
-  (V toggles). Click to select — near misses count. G / R switch the gizmo between move and resize.
-  *+ Add* places a box, paint, glass pane or no-walk zone where you're looking. Faint objects
-  belong to another level of the room.
+  (V toggles). Click to select — near misses count. G / R / F switch the gizmo between move,
+  scale and *faces* (drag one face; the opposite one stays put). With *Snap* on, dragged things
+  snap to nearby faces of other objects and the walls (hold Alt to drag freely).
+  *+ Add* places a box, paint, glass pane or no-walk zone where you're looking. With *Ghosts* on,
+  the room's other levels show faintly — their objects in 3D, their device shapes and starts on
+  the device screen — and you can snap to them, to keep things identical across levels.
 - **Device screen** (right) — the live 2D projection from the current view. Draw device-fixed
   shapes with *+ Solid / + Hazard / + Goal*, drag to move, drag edges to resize. Drag the orange
   marker to move the start; the line below says whether the game would accept it from this view.
+  *+ Hint* draws an invisible hint zone: the level's hint text appears (big, centred) when the
+  character touches one, or right away if the level has none.
 - **Inspector** (below it) — edits whatever is selected; with nothing selected it shows the level
   and room settings (names, hint, room size, entry view). Fields update live as you type, and you
   can drag a field's label sideways to scrub the value.

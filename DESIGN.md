@@ -2,7 +2,7 @@
 
 ## Premise
 You start in what looks like a minimal 2D platformer (white background, black ground, purple goal).
-Level 1 is easy. Level 2 is clearly impossible, and the game prompts **"Press SPACE to unfocus"** —
+Level 1 is easy. Level 2 is clearly impossible, and the game prompts **"Click to unfocus"** —
 the view pulls back and reveals you were looking through the screen of a handheld device in a 3D room.
 The platforms were things in the room. Changing where you stand and look changes the 2D level.
 
@@ -45,7 +45,7 @@ The platforms were things in the room. Changing where you stand and look changes
 - First person, WASD + mouse look (pointer lock). Fixed eye height — no jump, no crouch.
 - You hold the device in the lower right; its screen shows the live 2D projection (including the
   character at its start position), so you know what you'll get. A faint frame shows the captured area.
-- SPACE toggles modes. Unfocus is unlocked from level 2 onward.
+- Left click (or Enter) toggles modes. Unfocus is unlocked from level 2 onward.
 
 ## Levels and rooms
 - A **room** is a 3D space with a fixed entry pose.

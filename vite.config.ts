@@ -16,8 +16,19 @@ const LEVELS = resolve(__dirname, 'src/levels.json');
 
 /** Dev-only endpoint the level editor uses to read and save src/levels.json. */
 function levelFile(): Plugin {
+  // What the editor last wrote: that change must not reload the page (it would throw away the
+  // editor's view and state). Editing the file by hand still reloads as usual.
+  let lastSaved: string | null = null;
   return {
     name: 'level-file',
+    handleHotUpdate(ctx) {
+      if (resolve(ctx.file) !== LEVELS || lastSaved === null) return;
+      try {
+        if (readFileSync(LEVELS, 'utf8') === lastSaved) return [];
+      } catch {
+        /* fall through to a normal update */
+      }
+    },
     configureServer(server) {
       server.middlewares.use('/__levels', (req, res) => {
         if (req.method === 'GET') {
@@ -32,7 +43,8 @@ function levelFile(): Plugin {
             try {
               const data = JSON.parse(body);
               if (data?.version !== 1 || !Array.isArray(data.rooms)) throw new Error('not level data');
-              writeFileSync(LEVELS, body.endsWith('\n') ? body : body + '\n');
+              lastSaved = body.endsWith('\n') ? body : body + '\n';
+              writeFileSync(LEVELS, lastSaved);
               res.end('ok');
             } catch (e) {
               res.statusCode = 400;

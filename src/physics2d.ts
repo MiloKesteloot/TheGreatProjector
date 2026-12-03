@@ -14,13 +14,18 @@ import {
   pointInMP,
 } from './geom2d';
 
-export const CHAR_R = 8;
-const GRAVITY = 900;
-const JUMP_V = 340;
-const MAX_FALL = 520;
-const RUN = 140;
-const ACCEL_GROUND = 1800;
-const ACCEL_AIR = 1000;
+/**
+ * Size of the 2D world relative to the screen. Every length, speed and acceleration below scales
+ * with it, so the character feels the same, just smaller (0.5 = half size, half as high a jump).
+ */
+const SCALE = 0.5;
+export const CHAR_R = 8 * SCALE;
+const GRAVITY = 900 * SCALE;
+const JUMP_V = 340 * SCALE; // jump height = JUMP_V² / (2·GRAVITY) = 64·SCALE
+const MAX_FALL = 520 * SCALE;
+const RUN = 140 * SCALE;
+const ACCEL_GROUND = 1800 * SCALE;
+const ACCEL_AIR = 1000 * SCALE;
 const GROUND_NY = 0.6; // contact normals steeper than this count as ground
 const COYOTE = 0.08;
 const JUMP_BUFFER = 0.12;

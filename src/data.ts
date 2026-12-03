@@ -41,6 +41,8 @@ export interface DeviceData {
   solid: Rect[];
   hazard: Rect[];
   goal: Rect[];
+  /** Invisible zones: the level's hint appears when the character touches one. */
+  hint?: Rect[];
 }
 export interface LevelDef {
   name: string;
@@ -71,6 +73,8 @@ export interface Level {
   start: [number, number];
   device: DeviceLayer;
   hint?: string;
+  /** Where the hint is triggered; null = show it as soon as the level starts. */
+  hintZone: MultiPolygon | null;
 }
 export interface Room {
   name: string;
@@ -117,7 +121,14 @@ export function deviceLayer(dev: DeviceData): DeviceLayer {
 }
 
 export function levelFromData(l: LevelDef): Level {
-  return { name: l.name, start: l.start, hint: l.hint, device: deviceLayer(l.device) };
+  const zones = l.device.hint ?? [];
+  return {
+    name: l.name,
+    start: l.start,
+    hint: l.hint,
+    device: deviceLayer(l.device),
+    hintZone: zones.length ? rectsToMP(zones) : null,
+  };
 }
 
 export function roomsFromData(data: GameData): Room[] {

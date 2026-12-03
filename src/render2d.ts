@@ -51,21 +51,22 @@ export function drawScene(ctx: CanvasRenderingContext2D, proj: Projection | null
 
 function drawCharacter(ctx: CanvasRenderingContext2D, ch: CharDraw, time: number) {
   const flashOn = ch.flash && Math.floor(time * 8) % 2 === 0;
+  const k = CHAR_R / 8; // the drawing was designed at radius 8
   ctx.save();
   ctx.globalAlpha = ch.alpha ?? 1;
   ctx.beginPath();
-  ctx.arc(ch.x, ch.y, CHAR_R - 0.75, 0, Math.PI * 2);
+  ctx.arc(ch.x, ch.y, CHAR_R - 0.75 * k, 0, Math.PI * 2);
   ctx.fillStyle = flashOn ? COLORS.hazard : '#ffffff';
   ctx.fill();
-  ctx.lineWidth = 1.5;
+  ctx.lineWidth = 1.5 * k;
   ctx.strokeStyle = flashOn ? '#7a0008' : '#111111';
   ctx.stroke();
   // Eyes
   ctx.fillStyle = '#111111';
-  const ex = ch.x + ch.facing * 2;
+  const ex = ch.x + ch.facing * 2 * k;
   ctx.beginPath();
-  ctx.arc(ex - 2.3, ch.y + 1.5, 1.1, 0, Math.PI * 2);
-  ctx.arc(ex + 2.3, ch.y + 1.5, 1.1, 0, Math.PI * 2);
+  ctx.arc(ex - 2.3 * k, ch.y + 1.5 * k, 1.1 * k, 0, Math.PI * 2);
+  ctx.arc(ex + 2.3 * k, ch.y + 1.5 * k, 1.1 * k, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 }
